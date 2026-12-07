@@ -1,0 +1,4 @@
+[full_sweep]
+max_tasks = 200
+k0_rollouts = 8
+positive_k_rollouts = 8

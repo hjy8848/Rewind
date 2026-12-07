@@ -1,0 +1,6 @@
+[calibrator]
+mode = "filter_only"
+
+[sft_collect]
+enabled = true
+# Set the strong-model endpoint and the Student checkpoint before running B2.

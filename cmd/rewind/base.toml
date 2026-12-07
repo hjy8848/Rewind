@@ -1,0 +1,25 @@
+# Shared REWIND configuration template. Experiment files supply condition-specific overrides.
+seed = 0
+work_dir = "runs"
+
+[sandbox]
+backend = "apptainer"
+harbor_env = "singularity"
+
+[models]
+# Set proposer and solver model names, endpoint URLs, and API key environment variable names.
+
+[concurrency]
+# Set the trial limit for the allocated compute resources.
+
+[harness]
+# Set base_max_turns and use_neutral_prompt once the shared harness is selected.
+
+[oracle]
+max_steps = 10
+
+[staircase]
+mastered_anchor_weight = 0.15
+
+[budget]
+# Set gpu_hours_total to the same approved budget for each compared condition.
