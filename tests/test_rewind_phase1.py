@@ -1,0 +1,233 @@
+import base64
+import json
+import logging
+import shlex
+from types import SimpleNamespace
+
+import pytest
+
+from autoenvscaling.calibration.solver import SolverEndpoint
+from autoenvscaling.config import Settings
+from autoenvscaling.results import (
+    EMPTY,
+    REFERENCE,
+    CalibrationReport,
+    CheckResult,
+    ValidationReport,
+)
+from autoenvscaling.rewind.agents.oracle_split import OracleSplitAgent
+from autoenvscaling.rewind.agents.prefix_pi import WorkspaceArtifactError, check_workspace
+from autoenvscaling.rewind.calibration import calibrator
+from autoenvscaling.rewind.calibration.calibrator import coarse_grid
+from autoenvscaling.rewind.calibration.full_sweep import (
+    SweepJournal,
+    estimated_rollouts,
+    select_neutral_pairs,
+)
+from autoenvscaling.rewind.ledger import BudgetLedger
+from autoenvscaling.rewind.oracle import validator
+from autoenvscaling.rewind.reporting.stopgo_report import write_reports
+from autoenvscaling.tasks import HarborTask
+from autoenvscaling.validation.harbor_runner import RunResult, TrialOutcome
+
+
+async def test_split_uses_two_execs_and_keeps_prefix_output_on_host(tmp_path):
+    calls = []
+
+    class Environment:
+        async def exec(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(return_code=0, stdout="oracle stdout", stderr="")
+
+    prefix = base64.b64encode(b"mkdir data").decode()
+    suffix = base64.b64encode(b"touch data/output").decode()
+    logs = tmp_path / "agent"
+    logs.mkdir()
+    agent = OracleSplitAgent(logs_dir=logs, mode="suffix", k=1,
+                             prefix_b64=prefix, suffix_b64=suffix, strict_anti_cheat_check=True)
+    await agent.run("visible instruction", Environment(), None)
+    assert len(calls) == 3
+    assert f"echo {prefix} |" in calls[0]["command"]
+    assert "HISTFILE" in calls[0]["command"] and calls[0]["timeout_sec"] == 120
+    assert f"echo {suffix} |" in calls[2]["command"]
+    assert all(call["user"] is None for call in calls)
+    assert not list(logs.iterdir())
+    diagnostics = tmp_path / "rewind"
+    assert (diagnostics / "rewind-workspace-clean").exists()
+    assert (diagnostics / "rewind-prefix-ok").exists()
+    assert "oracle stdout" in (diagnostics / "rewind-prefix.log").read_text()
+    assert "oracle stdout" in (diagnostics / "rewind-suffix.log").read_text()
+
+
+async def test_workspace_check_rejects_artifact_outside_current_dir(tmp_path):
+    import asyncio
+
+    workspace = tmp_path / "app"
+    workspace.mkdir()
+    elsewhere = tmp_path / "var" / "tmp"
+    elsewhere.mkdir(parents=True)
+
+    class Environment:
+        async def exec(self, *, command, timeout_sec, user):
+            assert user is None and timeout_sec == 5
+            assert "find / " in command
+            command = command.replace("find / ", f"find {shlex.quote(str(tmp_path))} ")
+            process = await asyncio.create_subprocess_exec("bash", "-c", command, cwd=workspace,
+                                                           env={"HOME": str(workspace)})
+            return SimpleNamespace(return_code=await process.wait())
+
+    await check_workspace(Environment(), 5)
+    (elsewhere / "rewind-prefix.log").touch()
+    with pytest.raises(WorkspaceArtifactError):
+        await check_workspace(Environment(), 5)
+
+
+async def test_validator_resumes_and_admits_only_a_full_scoring_suffix(tmp_path, monkeypatch):
+    task_dir = tmp_path / "seed"
+    (task_dir / "solution").mkdir(parents=True)
+    source = task_dir / "solution/solve.sh"
+    original = b"set -e\nmkdir data\ncd data\n# STEP 1\ntouch one\n# STEP 2\ntouch two\n# STEP 3\ntouch three"
+    source.write_bytes(original)
+    calls = []
+
+    async def admission(*args, **kwargs):
+        calls.append("admission")
+        return ValidationReport("seed", [CheckResult(REFERENCE, True, "", {"reward": 1.0}),
+                                          CheckResult(EMPTY, True, "", {"reward": 0.0})])
+
+    class Runner:
+        async def run(self, task_dir, agent, *, n_attempts=1, label):
+            calls.append((label, n_attempts))
+            if label == "rewind-stability":
+                assert task_dir != source.parents[1]
+                assert agent.name == "oracle"
+                assert (task_dir / "solution/solve.sh").read_bytes() == (
+                    b"set -e\nmkdir data\ncd data\ntouch one\ntouch two\ntouch three"
+                )
+                return RunResult([TrialOutcome(str(i), reward=1.0) for i in range(3)])
+            trial = tmp_path / label
+            assert agent.kwargs["mode"] == "suffix"
+            (trial / "rewind").mkdir(parents=True)
+            (trial / "rewind" / "rewind-prefix-ok").touch()
+            return RunResult([TrialOutcome(label, trial_dir=trial,
+                                           reward=float(label == "rewind-suffix-1"))])
+
+    monkeypatch.setattr(validator, "validate", admission)
+    ledger = BudgetLedger(tmp_path / "ledger.jsonl", "week1", 1)
+    kwargs = {"ledger": ledger, "records": tmp_path / "valid.jsonl"}
+    parsed = await validator.validate_task(HarborTask(task_dir), Settings(), Runner(), **kwargs)
+    assert source.read_bytes() == original
+    assert parsed.validated_3x and parsed.sliceable and parsed.startable_k == [0, 1]
+    assert calls == ["admission", ("rewind-stability", 3),
+                     ("rewind-suffix-1", 1), ("rewind-suffix-2", 1)]
+    calls.clear()
+    assert await validator.validate_task(HarborTask(task_dir), Settings(), Runner(), **kwargs) == parsed
+    assert calls == [] and ledger.totals(phase="validate").rollouts == 7
+
+
+@pytest.mark.parametrize(("infra", "exception"), [(True, None), (False, "SandboxTerminatedError")])
+async def test_probe_infrastructure_failure_is_not_cached(tmp_path, infra, exception):
+    solution = tmp_path / "solution"
+    solution.mkdir()
+    (solution / "solve.sh").write_text("# STEP 1\ntouch a\n# STEP 2\ntouch b\n# STEP 3\ntouch c\n")
+    records = tmp_path / "validation.jsonl"
+    saved = [{"check": "admission", "value": {"passed": True, "checks": [
+        {"name": EMPTY, "data": {"reward": 0.0}},
+    ]}}, {"check": "reassembled-stability", "value": [1.0, 1.0, 1.0]}]
+    initial = "".join(json.dumps(record) + "\n" for record in saved)
+    records.write_text(initial)
+    trials = []
+
+    class Runner:
+        async def run(self, task_dir, agent, *, label):
+            trials.append(label)
+            trial_dir = tmp_path / f"trial-{len(trials)}"
+            (trial_dir / "rewind").mkdir(parents=True)
+            (trial_dir / "rewind" / "rewind-prefix-ok").touch()
+            return RunResult([TrialOutcome(label, trial_dir=trial_dir, reward=1.0,
+                                           infra_error=infra and len(trials) == 1,
+                                           exception_type=exception if len(trials) == 1 else None)])
+
+    ledger = BudgetLedger(tmp_path / "ledger.jsonl", "week1", 1)
+    with pytest.raises(RuntimeError, match="suffix-1 environment failure"):
+        await validator.validate_task(HarborTask(tmp_path), Settings(), Runner(),
+                                      ledger=ledger, records=records)
+    assert records.read_text() == initial
+    result = await validator.validate_task(HarborTask(tmp_path), Settings(), Runner(),
+                                           ledger=ledger, records=records)
+    assert trials == ["rewind-suffix-1", "rewind-suffix-1", "rewind-suffix-2"]
+    assert result.startable_k == [0, 1, 2]
+
+
+async def test_validator_rejects_changed_script_before_creating_trials(tmp_path, monkeypatch):
+    solution = tmp_path / "solution"
+    solution.mkdir()
+    (solution / "solve.sh").write_bytes(b"set -e\n# STEP 1\nmkdir data\n")
+    task = HarborTask(tmp_path)
+    parsed = validator.parse_task(task)
+    parsed.steps[0].script = "mkdir different\n"
+    monkeypatch.setattr(validator, "parse_task", lambda _: parsed)
+    ledger = BudgetLedger(tmp_path / "ledger.jsonl", "week1", 1)
+    with pytest.raises(ValueError, match="changed the reference script bytes"):
+        await validator.validate_task(task, Settings(), None, ledger=ledger,
+                                      records=tmp_path / "validation.jsonl")
+    assert not ledger.path.exists()
+
+
+def test_coarse_grid_and_sweep_journal_report(tmp_path):
+    assert coarse_grid([1, 2, 3], 4) == [1, 2, 3]
+    assert coarse_grid(list(range(1, 9)), 9) == [2, 4, 7, 8]
+    journal = SweepJournal(tmp_path / "sweep.jsonl")
+    point = {"k": 1, "mean": 0.5, "std": 0.5, "trials": [{"trajectory_id": "trial", "turns": []}]}
+    journal.write("seed/positive", point)
+    assert SweepJournal(journal.path).rows["seed/positive"] == point
+    assert json.loads(journal.path.read_text())["id"] == "seed/positive"
+    write_reports(tmp_path, [{"n_steps": 3, "startable_k": [0, 1], "p0": 0.125,
+                              "positive": [point], "neutral": [point]}, {"p0": 0.25}], seed=0)
+    report = (tmp_path / "week1_stopgo_summary.md").read_text()
+    assert "Too hard at k=0 (mean < 0.25) | 50.0% | PASS" in report
+    assert "Zero score at k=0 | 0.0% | |" in report
+    assert "Paired tasks: 1" in report
+    assert "## trial" in (tmp_path / "audit_20_traces.md").read_text()
+
+
+def test_rollout_estimate_and_one_neutral_point_for_at_most_15_tasks():
+    args = SimpleNamespace(k0_only=False, sample_size=40, neutral_ab=True,
+                           k0_rollouts=8, positive_k_rollouts=8)
+    assert estimated_rollouts(args, 200) == (1600, 2880, 120)
+    points = [{"k": 1, "mean": 0.15}, {"k": 3, "mean": 0.25}, {"k": 5, "mean": 0.7}]
+    rows = [(str(i), None, None, {"positive": points}) for i in range(17)]
+    rows.append(("no-hit", None, None, {"positive": points[:1]}))
+    pairs = select_neutral_pairs(rows, seed=13, band_low=0.25)
+    assert len({item[0] for item, _ in pairs}) == len(pairs) == 15
+    assert all(baseline["k"] == 3 and item[0] != "no-hit" for item, baseline in pairs)
+
+
+async def test_b3_scales_timeout_and_preserves_pi_options(tmp_path, monkeypatch, caplog):
+    solution = tmp_path / "solution"
+    solution.mkdir()
+    (solution / "solve.sh").write_text("# STEP 1\ntouch a\n# STEP 2\ntouch b\n# STEP 3\ntouch c\n")
+    task = HarborTask(tmp_path)
+    solver = SolverEndpoint("http://solver.test", "test", timeout_sec=100,
+                            agent_kwargs={"thinking": "low"})
+    calls = []
+
+    async def at_zero(*args, **kwargs):
+        return CalibrationReport(task.task_id, rewards=[0.0] * 4)
+
+    async def solve(task, endpoint, *, n, hints, **kwargs):
+        calls.append((endpoint.agent_spec().timeout_sec, n))
+        assert endpoint.agent_kwargs == {"thinking": "low"}
+        assert hints.startswith("touch a")
+        return [SimpleNamespace(reward=r) for r in [0.0, 1.0] * (n // 2)]
+
+    monkeypatch.setattr(calibrator, "calibrate_at_zero", at_zero)
+    monkeypatch.setattr(calibrator, "run_solver", solve)
+    monkeypatch.setenv(solver.api_key_env, "fixture")
+    caplog.set_level(logging.INFO, logger=calibrator.__name__)
+    ledger = BudgetLedger(tmp_path / "ledger.jsonl", "week1", 1)
+    result = await calibrator.calibrate(task, validator.parse_task(task), solver, Settings(),
+                                        mode="text_hint", runner=None, ledger=ledger,
+                                        base_max_turns=20)
+    assert result.k_star == 1 and calls == [(105.0, 4), (110.0, 4), (105.0, 4)]
+    assert "agent_timeout_sec=105.000" in caplog.text
