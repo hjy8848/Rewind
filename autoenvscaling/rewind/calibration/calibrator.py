@@ -53,7 +53,8 @@ class AccountedRunner:
         self.rollouts = 0
 
     async def run(self, task_dir, agent, *, n_attempts=1, **kwargs):
-        result = await self.runner.run(task_dir, agent, n_attempts=n_attempts, **kwargs)
+        with self.ledger.measure(self.phase):
+            result = await self.runner.run(task_dir, agent, n_attempts=n_attempts, **kwargs)
         self.rollouts += n_attempts
         prompt_tokens, completion_tokens, cost = 0, 0, 0.0
         for outcome in result.outcomes:

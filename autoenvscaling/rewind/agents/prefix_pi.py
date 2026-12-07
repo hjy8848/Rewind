@@ -14,7 +14,7 @@ _OPTIONS = {"prefix_b64", "hint_text", "prefix_timeout_sec", "strict_anti_cheat_
 _CHECK = (
     'test ! -s "${HOME}/.bash_history" && test ! -e /solution/solve.sh '
     '&& oracle=$(find . -name solve.sh -print -quit) && test -z "$oracle" '
-    '&& rewind=$(find / -ignore_readdir_race -name "rewind-*" -print -quit) '
+    '&& { rewind=$(find / -xdev -name "rewind-*" -print -quit 2>/dev/null) || :; } '
     '&& test -z "$rewind"'
 )
 

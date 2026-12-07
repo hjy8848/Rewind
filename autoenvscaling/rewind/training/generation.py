@@ -25,14 +25,15 @@ class SharedEpisodeRunner(EpisodeRunner):
         return list(skills.items())
 
 
-def generation_factory(*, settings, bridge, runner, out, neutral, base_turns):
+def generation_factory(*, settings, bridge, runner, out, neutral, base_turns, held_out, concurrency):
     def factory(proposer, endpoint):
         endpoint = configure_solver(endpoint, neutral=neutral)
         reviewer = reviewer_spec(settings, proposer)
         staged = {}
 
         async def episode(assignment, **kwargs):
-            trajectory = await SharedEpisodeRunner(kwargs.pop("settings")).run(assignment, **kwargs)
+            with bridge.ledger.measure("propose"):
+                trajectory = await SharedEpisodeRunner(kwargs.pop("settings")).run(assignment, **kwargs)
             usage = trajectory.usage
             bridge.ledger.record(BudgetEvent(
                 timestamp=time(), exp_name=bridge.ledger.exp_name, phase="propose", rollouts=1,
@@ -43,6 +44,10 @@ def generation_factory(*, settings, bridge, runner, out, neutral, base_turns):
             return trajectory
 
         async def shared_validation(original, settings):
+            if original.task_id in held_out:
+                return ValidationReport(original.task_id, [
+                    CheckResult("rewind_heldout", False, "Task ID belongs to the frozen evaluation set")
+                ])
             key = original.digest()
             work = out / "generated-validation" / key
             work.mkdir(parents=True, exist_ok=True)
@@ -53,17 +58,19 @@ def generation_factory(*, settings, bridge, runner, out, neutral, base_turns):
                     shutil.copytree(original.path, path, dirs_exist_ok=True)
                     builds = work / f"images-{os.urandom(5).hex()}"
                     builds.mkdir()
-                    await prepare_task(path, builds, json.loads(os.environ["AES_APPTAINER_TASK_BASES"]))
+                    with bridge.ledger.measure("validate"):
+                        await prepare_task(path, builds, json.loads(os.environ["AES_APPTAINER_TASK_BASES"]))
                     (work / "prepared").touch()
                 task = HarborTask(path)
             parsed = await validate_task(task, settings, runner, ledger=bridge.ledger,
-                                         records=work / "validation.jsonl")
+                                         records=work / "validation.jsonl", concurrency=concurrency)
             if parsed is None:
                 return ValidationReport(original.task_id, [
                     CheckResult("rewind_shared_validation", False, "Oracle admission or stability failed")
                 ])
-            report = await validate(task, settings, checks=("contamination", "rubric"),
-                                    reviewer=reviewer)
+            with bridge.ledger.measure("validate"):
+                report = await validate(task, settings, checks=("contamination", "rubric"),
+                                        reviewer=reviewer)
             if report.passed:
                 staged[key] = task, parsed
             return report

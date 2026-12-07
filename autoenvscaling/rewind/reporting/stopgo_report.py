@@ -3,6 +3,7 @@
 import json
 from collections import defaultdict
 from itertools import pairwise
+from math import sqrt
 from pathlib import Path
 from random import Random
 from statistics import fmean, pstdev
@@ -18,6 +19,17 @@ def _format(value):
     return f"{value:.1%}" if value is not None else "N/A"
 
 
+def wilson95(successes: int, total: int) -> tuple[float, float] | None:
+    if not total:
+        return None
+    p = successes / total
+    z = 1.959963984540054
+    denominator = 1 + z**2 / total
+    center = (p + z**2 / (2 * total)) / denominator
+    radius = z * sqrt(p * (1 - p) / total + z**2 / (4 * total**2)) / denominator
+    return max(0.0, center - radius), min(1.0, center + radius)
+
+
 def write_reports(out: Path, rows: list[dict], *, seed: int,
                   rules: CalibrationSettings | None = None) -> None:
     if rules is None:
@@ -29,7 +41,11 @@ def write_reports(out: Path, rows: list[dict], *, seed: int,
 
     scored = [row for row in rows if row.get("p0") is not None]
     scanned = [row for row in scored if row.get("positive")]
-    hard = _ratio(sum(row["p0"] < rules.band_low for row in scored), len(scored))
+    hard_count = sum(row["p0"] < rules.band_low for row in scored)
+    hard = _ratio(hard_count, len(scored))
+    interval = wilson95(hard_count, len(scored))
+    decision = bool(interval and hard_count >= 30 and (interval[0] > 0.30 or interval[1] < 0.30))
+    interval_text = f"{interval[0]:.1%}–{interval[1]:.1%}" if interval else "N/A"
     zero = _ratio(sum(row["p0"] == 0 for row in scored), len(scored))
     recovered = _ratio(sum(any(in_band(p) for p in row["positive"]) for row in scanned),
                        len(scanned))
@@ -50,6 +66,8 @@ def write_reports(out: Path, rows: list[dict], *, seed: int,
              f"| Recovered with variance | {_format(recovered)} | {check(recovered, 0.50)} |",
              f"| Sliceable among 3+ steps | {_format(sliceable)} | {check(sliceable, 0.70)} |",
              f"| Legal positive starts among potential starts | {_format(coverage)} | |",
+             "", f"Gate 1 Wilson 95% CI: {interval_text} ({hard_count}/{len(scored)} too hard).",
+             "Batch decision: Do not expand." if decision else "Batch decision: Expand to 200 tasks.",
              "", "## By category", "",
              "| Category | Tasks | Unsliceable | Downward adjacent pairs | Mean Spearman |",
              "| --- | ---: | ---: | ---: | ---: |"]

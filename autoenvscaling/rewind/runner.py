@@ -1,5 +1,6 @@
 """Adapt Harbor trials to a selected REWIND start state."""
 
+import asyncio
 from dataclasses import replace
 from pathlib import Path
 
@@ -40,3 +41,17 @@ class RewindRunner:
                                     "prefix_timeout_sec": self.timeout,
                                     "strict_anti_cheat_check": self.strict})
         return await self.runner.run(task_dir, agent, **kwargs)
+
+
+class BoundedRunner:
+    """Share a job limit across tasks and probes using single-worker Harbor jobs."""
+
+    def __init__(self, runner: TrialRunner, concurrency: int):
+        if concurrency < 1:
+            raise ValueError("concurrency must be positive")
+        self.runner = runner
+        self.gate = asyncio.Semaphore(concurrency)
+
+    async def run(self, task_dir, agent, **kwargs):
+        async with self.gate:
+            return await self.runner.run(task_dir, agent, **kwargs)

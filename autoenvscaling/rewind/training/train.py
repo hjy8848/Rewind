@@ -11,8 +11,9 @@ from random import Random
 from autoenvscaling.calibration.solver import SolverEndpoint
 from autoenvscaling.config import Settings
 from autoenvscaling.rewind.calibration.calibrator import calibrate
+from autoenvscaling.rewind.evaluation.heldout_runner import load_holdout
 from autoenvscaling.rewind.ledger import BudgetLedger
-from autoenvscaling.rewind.runner import offline_harbor
+from autoenvscaling.rewind.runner import BoundedRunner, offline_harbor
 from autoenvscaling.rewind.schemas import CalibrationResult, ParsedTask, StaircaseState
 from autoenvscaling.rewind.training.b2_sft_collector import collect_sft
 from autoenvscaling.rewind.training.generation import generation_factory, restore_generated
@@ -25,12 +26,13 @@ from autoenvscaling.rewind.training.prompt_builder import (
 from autoenvscaling.rewind.training.rollout_fn import RewindPool, RolloutBridge
 from autoenvscaling.rewind.training.staircase_pool import StaircaseConfig, StaircaseTaskPool
 from autoenvscaling.sandbox.docker_backend import run_command
-from autoenvscaling.selfplay.loop import FRONTIER, STATIC, LoopConfig, SelfPlayLoop
+from autoenvscaling.selfplay.loop import FRONTIER, STATIC, LoopConfig, SelfPlayLoop, SolverBatch
 from autoenvscaling.selfplay.schedule import REVIEW
 from autoenvscaling.selfplay.trainer import FixedEndpointTrainer
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.training.miles.bridge import MilesBridgeTrainer
 from autoenvscaling.training.miles.launcher import latest_checkpoint
+from autoenvscaling.trajectories.export import write_jsonl_atomic
 from autoenvscaling.validation.harbor_runner import HarborRunner
 
 CONDITIONS = {"exp_b1_filter": "b1", "exp_b2_sft_rl": "b2", "exp_b3_text_hint": "b3",
@@ -45,10 +47,12 @@ def overlay(base: dict, update: dict) -> dict:
     return result
 
 
-def prepared_tasks(path: Path) -> list[ParsedTask]:
+def _read_prepared_rows(path: Path) -> list[ParsedTask]:
     tasks = []
     for line in path.read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
+        if row.get("kind") == "rewind-training-manifest":
+            continue
         if "id" in row:
             if not row["id"].endswith("/validated") or row["value"] is None:
                 continue
@@ -62,6 +66,27 @@ def prepared_tasks(path: Path) -> list[ParsedTask]:
     return tasks
 
 
+def export_prepared(source: Path, holdout: Path, output: Path) -> None:
+    reserved, digest = load_holdout(holdout)
+    rows = [task.model_dump() for task in _read_prepared_rows(source) if task.task_id not in reserved]
+    if not rows:
+        raise ValueError("no validated training tasks remain after excluding the holdout")
+    write_jsonl_atomic(output, [{"kind": "rewind-training-manifest", "holdout_sha256": digest}, *rows])
+
+
+def prepared_tasks(path: Path, holdout: Path) -> list[ParsedTask]:
+    reserved, digest = load_holdout(holdout)
+    tasks = _read_prepared_rows(path)
+    duplicates = sorted(task.task_id for task in tasks if task.task_id in reserved)
+    if duplicates:
+        raise ValueError(f"prepared training tasks overlap the frozen holdout: {', '.join(duplicates)}")
+    with path.open(encoding="utf-8") as stream:
+        header = json.loads(stream.readline())
+    if header != {"kind": "rewind-training-manifest", "holdout_sha256": digest}:
+        raise ValueError("prepare the training manifest against this frozen holdout before training")
+    return tasks
+
+
 class BudgetedLoop(SelfPlayLoop):
     def __init__(self, *args, ledger, **kwargs):
         self.ledger = ledger
@@ -70,7 +95,21 @@ class BudgetedLoop(SelfPlayLoop):
     def log(self, event, **data):
         super().log(event, **data)
         if event in {"solver_update", "solver_step_empty", "proposer_update"} and self.ledger.should_stop():
-            self.config.total_solver_steps = self.state.solver_steps
+            self._stop_with_current_checkpoint()
+
+    def _stop_with_current_checkpoint(self):
+        self.config.total_solver_steps = self.state.solver_steps
+        self.schedule = replace(self.schedule, total_solver_steps=self.state.solver_steps)
+
+    async def collect_solver_batch(self, endpoint, step):
+        if self.ledger.should_stop():
+            self._stop_with_current_checkpoint()
+            return SolverBatch()
+        batch = await super().collect_solver_batch(endpoint, step)
+        if self.ledger.should_stop():
+            self._stop_with_current_checkpoint()
+            batch.groups.clear()
+        return batch
 
     async def refresh(self, endpoint, step, events):
         if self.ledger.should_stop():
@@ -91,7 +130,8 @@ async def run(args, config):
     } != {"lo"}):
         raise ValueError("Singularity training must run inside the isolated Harbor worker")
     args.out.mkdir(parents=True, exist_ok=True)
-    tasks = prepared_tasks(args.prepared_tasks)
+    tasks = prepared_tasks(args.prepared_tasks, args.holdout)
+    held_out, holdout_digest = load_holdout(args.holdout)
     base_turns = config.get("harness", {}).get("base_max_turns", 40)
     neutral = config.get("harness", {}).get("use_neutral_prompt", False)
     tools = json.loads(args.solver_tools.read_text(encoding="utf-8"))
@@ -100,13 +140,16 @@ async def run(args, config):
     budget = config["budget"].get("gpu_hours_total")
     if budget is None or budget <= 0:
         raise ValueError("configure a positive budget.gpu_hours_total")
-    ledger = BudgetLedger(args.out / "budget_ledger.jsonl", args.out.name, budget)
+    gpus = config.get("gpus", 0)
+    if args.dry_run_steps is None and not args.collect_sft and gpus < 1:
+        raise ValueError("live RL requires the allocated GPU count in base.toml (gpus)")
+    ledger = BudgetLedger(args.out / "budget_ledger.jsonl", args.out.name, budget, gpus=gpus)
     commit = await run_command(["git", "rev-parse", "HEAD"], timeout=10)
     if commit.returncode:
         raise ValueError("training needs a Git checkout for provenance")
     condition = CONDITIONS.get(args.config.stem, args.config.stem)
     meta = {"condition": condition, "configuration": config,
-            "git_commit": commit.stdout.decode().strip(),
+            "git_commit": commit.stdout.decode().strip(), "holdout_sha256": holdout_digest,
             "solver_prompt_sha256": prompt_hash(chat.system_prompt),
             "proposer_prompt_sha256": prompt_hash(proposer), "backend": settings.sandbox.harbor_env}
     meta_path = args.out / "run_meta.json"
@@ -114,9 +157,10 @@ async def run(args, config):
         raise ValueError("run configuration changed; select a fresh output directory")
     meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     concurrency = config.get("concurrency", {}).get("trials", 8)
-    runner = (offline_harbor(args.out / "jobs", concurrency) if offline else HarborRunner(
-        args.out / "jobs", env_type=settings.sandbox.harbor_env, max_concurrent=concurrency
+    backend = (offline_harbor(args.out / "jobs", 1) if offline else HarborRunner(
+        args.out / "jobs", env_type=settings.sandbox.harbor_env, max_concurrent=1,
     ))
+    runner = BoundedRunner(backend, concurrency)
     if args.collect_sft:
         teacher = configure_solver(SolverEndpoint.from_env(), neutral=neutral)
         count = await collect_sft([HarborTask(Path(task.task_dir)) for task in tasks], teacher,
@@ -148,6 +192,9 @@ async def run(args, config):
     loop.schedule = replace(loop.schedule, refresh_pool=True)
     if isinstance(trainer, FixedEndpointTrainer):
         trainer.next_index = loop.state.solver_steps
+    if ledger.should_stop():
+        await trainer.close()
+        return 0
     endpoint = configure_solver((await trainer.acquire()).endpoint, neutral=neutral)
     bridge = RolloutBridge(pool, StaircaseTaskPool(StaircaseConfig(**config.get("staircase", {}))),
                            mode=mode, settings=settings, runner=runner, ledger=ledger,
@@ -162,25 +209,40 @@ async def run(args, config):
     restore_generated(args.out / "generated_tasks.jsonl", bridge)
     if proposer_model:
         loop.pipeline_factory = generation_factory(settings=settings, bridge=bridge, runner=runner,
-                                                   out=args.out, neutral=neutral, base_turns=base_turns)
+                                                   out=args.out, neutral=neutral, base_turns=base_turns,
+                                                   held_out=held_out, concurrency=concurrency)
     results = args.out / "calibration.jsonl"
     previous = {}
     if results.is_file():
         for line in results.read_text(encoding="utf-8").splitlines():
             recorded = CalibrationResult.model_validate_json(line)
             previous[recorded.task_id] = recorded
-    for parsed in tasks:
-        if ledger.should_stop():
-            break
+    gate = asyncio.Semaphore(concurrency)
+    task_locks = {task.task_id: asyncio.Lock() for task in tasks}
+
+    async def initialize(parsed):
         task = HarborTask(Path(parsed.task_dir))
         result = previous.get(parsed.task_id)
         if result is None:
-            result = await calibrate(task, parsed, endpoint, settings, mode=mode, runner=runner,
-                                     ledger=ledger, offline=offline, strict=True,
-                                     base_max_turns=base_turns)
-            with results.open("a", encoding="utf-8") as stream:
-                stream.write(result.to_json() + "\n")
-        if result.admitted:
+            async with gate, task_locks[parsed.task_id]:
+                if ledger.should_stop():
+                    return None
+                result = await calibrate(task, parsed, endpoint, settings, mode=mode, runner=runner,
+                                         ledger=ledger, offline=offline, strict=True,
+                                         base_max_turns=base_turns)
+                with results.open("a", encoding="utf-8") as stream:
+                    stream.write(result.to_json() + "\n")
+        return result
+
+    results_by_task = await asyncio.gather(*(initialize(parsed) for parsed in tasks),
+                                           return_exceptions=True)
+    for parsed, result in zip(tasks, results_by_task, strict=True):
+        if isinstance(result, BaseException):
+            if ledger.should_stop():
+                await trainer.close()
+            raise result
+        if result is not None and result.admitted:
+            task = HarborTask(Path(parsed.task_dir))
             entry = pool.admit(task, source="rewind", copy=False, calibration=result.model_dump())
             bridge.add_task(entry.task_id, parsed, result)
     pool.save()
@@ -189,7 +251,8 @@ async def run(args, config):
     if ledger.should_stop():
         await trainer.close()
     else:
-        await loop.run()
+        with ledger.measure("train"):
+            await loop.run()
     totals = ledger.totals()
     efficiency = {"condition": condition, "admitted": len(pool.entries),
                   "api_cost_usd": totals.api_cost_usd, "gpu_hours": totals.gpu_seconds / 3600,
@@ -205,6 +268,7 @@ def main(argv=None):
     cli.add_argument("--base", type=Path, default=Path("cmd/rewind/base.toml"))
     cli.add_argument("--ablation", type=Path)
     cli.add_argument("--prepared-tasks", required=True, type=Path)
+    cli.add_argument("--holdout", required=True, type=Path)
     cli.add_argument("--out", required=True, type=Path)
     cli.add_argument("--solver-prompt", required=True, type=Path)
     cli.add_argument("--proposer-prompt", required=True, type=Path)

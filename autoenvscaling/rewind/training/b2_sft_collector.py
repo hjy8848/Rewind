@@ -46,7 +46,7 @@ async def collect_sft(tasks, teacher, *, runner, settings, ledger, out: Path,
         active.add(key)
         records = [row for row in previous if row["key"] == key]
         for _ in range(len(records), attempts_per_task):
-            if any(row["sft"] for row in records):
+            if ledger.should_stop() or any(row["sft"] for row in records):
                 break
             found = await run_solver(task, teacher, n=1, harbor_env=settings.sandbox.harbor_env,
                                      runner=wrapped)

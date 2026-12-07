@@ -22,7 +22,7 @@ from autoenvscaling.rewind.oracle.step_parser import parse_task
 from autoenvscaling.rewind.oracle.step_refactor import TaskAnnotationClient
 from autoenvscaling.rewind.oracle.validator import validate_task
 from autoenvscaling.rewind.reporting.stopgo_report import write_reports
-from autoenvscaling.rewind.runner import RewindRunner, offline_harbor, split_scripts
+from autoenvscaling.rewind.runner import BoundedRunner, RewindRunner, offline_harbor, split_scripts
 from autoenvscaling.rewind.schemas import ParsedTask
 from autoenvscaling.rewind.training.prompt_builder import NEUTRAL_PROMPT
 from autoenvscaling.sandbox.apptainer_tasks import prepare_task
@@ -61,6 +61,7 @@ class SweepJournal:
     def __init__(self, path: Path):
         self.path = path
         self.rows = {}
+        self.task_locks: dict[str, asyncio.Lock] = {}
         if path.is_file():
             with path.open(encoding="utf-8") as stream:
                 for line in stream:
@@ -73,6 +74,10 @@ class SweepJournal:
             stream.flush()
             os.fsync(stream.fileno())
         self.rows[key] = value
+
+    async def write_task(self, task_key, key, value):
+        async with self.task_locks.setdefault(task_key, asyncio.Lock()):
+            self.write(key, value)
 
 
 async def sweep(args, solver_port: int, proposer_port: int) -> int:
@@ -103,8 +108,8 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
     journal = SweepJournal(args.out / "sweep.jsonl")
     errors = SweepJournal(args.out / "errors.jsonl")
     ledger = BudgetLedger(args.out / "budget_ledger.jsonl", args.out.name,
-                          gpu_hours_total=args.gpu_hours_total)
-    runner = offline_harbor(args.out / "jobs", args.concurrency)
+                          gpu_hours_total=args.gpu_hours_total, gpus=args.gpus)
+    runner = BoundedRunner(offline_harbor(args.out / "jobs", 1), args.concurrency)
     solver = SolverEndpoint(base_url=f"http://127.0.0.1:{solver_port}/v1",
                             api_key_env="REWIND_LOOPBACK_KEY", model=args.solver_model,
                             install_hosts=(), timeout_sec=args.solver_timeout)
@@ -114,6 +119,11 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
     if not roots:
         raise ValueError("no Harbor task directories found")
     output_rows, valid = [], []
+    task_gate = asyncio.Semaphore(args.concurrency)
+
+    async def bounded(operation, *items):
+        async with task_gate:
+            return await operation(*items)
 
     async def point(key, task, parsed, k, n, neutral=False):
         if key not in journal.rows:
@@ -133,11 +143,13 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
             rewards = [trial.reward for trial in trajectories if trial.reward is not None]
             if len(rewards) != n:
                 raise band.SolverUnavailableError(f"{key}: received {len(rewards)} of {n} scores")
-            journal.write(key, {"k": k, "mean": fmean(rewards), "std": pstdev(rewards),
-                                "rewards": rewards, "trials": [asdict(t) for t in trajectories]})
+            await journal.write_task(key.split("/", 1)[0], key, {
+                "k": k, "mean": fmean(rewards), "std": pstdev(rewards), "task_id": parsed.task_id,
+                "rewards": rewards, "trials": [asdict(t) for t in trajectories],
+            })
         return journal.rows[key]
 
-    for root in roots:
+    async def assess(root):
         source = HarborTask(root)
         key = f"{root.name}-{source.digest()[:16]}"
         work = args.out / "tasks" / key
@@ -150,7 +162,8 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
                 shutil.copytree(root, task_path, dirs_exist_ok=True)
                 build = work / f"build-{os.urandom(5).hex()}"
                 build.mkdir()
-                await prepare_task(task_path, build, bases)
+                with ledger.measure("validate"):
+                    await prepare_task(task_path, build, bases)
                 (work / "prepared").touch()
             task = HarborTask(task_path)
             marker = f"{key}/validated"
@@ -160,60 +173,72 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
                 if not parse_task(source).steps:
                     annotation_key = f"{key}/annotation"
                     if annotation_key not in journal.rows:
-                        journal.write(annotation_key, await annotator.annotate(script))
+                        await journal.write_task(key, annotation_key, await annotator.annotate(script))
                     annotated = journal.rows[annotation_key]
                     if annotated:
                         solve.write_text(annotated, encoding="utf-8")
                 parsed = await validate_task(task, settings, runner, ledger=ledger,
-                                             records=work / "validation.jsonl")
+                                             records=work / "validation.jsonl", concurrency=args.concurrency)
                 if journal.rows.get(f"{key}/annotation") and (not parsed or not parsed.sliceable):
                     solve.write_text(script, encoding="utf-8")
                     parsed = await validate_task(task, settings, runner, ledger=ledger,
-                                                 records=work / "original-validation.jsonl")
-                journal.write(marker, parsed.model_dump() if parsed else None)
+                                                 records=work / "original-validation.jsonl",
+                                                 concurrency=args.concurrency)
+                await journal.write_task(key, marker, parsed.model_dump() if parsed else None)
             if journal.rows[marker] is None:
-                output_rows.append({"task_id": root.name, "status": "rejected"})
-                continue
+                return {"task_id": root.name, "status": "rejected"}, None
             parsed = ParsedTask.model_validate(journal.rows[marker])
             classification = f"{key}/category"
             if classification not in journal.rows:
-                journal.write(classification, await annotator.classify(task.instruction, script))
+                await journal.write_task(key, classification, await annotator.classify(task.instruction, script))
             base = await point(f"{key}/{args.solver_model}/0", task, parsed, 0, args.k0_rollouts)
             row = {"task_id": root.name, "n_steps": parsed.n_steps, "startable_k": parsed.startable_k,
                    "task_category": journal.rows[classification], "p0": base["mean"],
                    "positive": [], "neutral": []}
-            output_rows.append(row)
-            if parsed.sliceable:
-                valid.append((key, task, parsed, row))
             print(f"{root.name}: startable_k={parsed.startable_k} p0={base['mean']:.3f}", flush=True)
+            return row, (key, task, parsed, row) if parsed.sliceable else None
         except Exception as exc:  # noqa: BLE001 - one failed task must not stop the sweep
-            errors.write(key, {"error": f"{type(exc).__name__}: {exc}"})
+            await errors.write_task(key, key, {"error": f"{type(exc).__name__}: {exc}"})
+            return None, None
+
+    for row, candidate in await asyncio.gather(*(bounded(assess, root) for root in roots)):
+        if row is not None:
+            output_rows.append(row)
+        if candidate is not None:
+            valid.append(candidate)
 
     rules = settings.calibration
     # Persist the first gate before making any positive-k solver calls.
     write_reports(args.out, output_rows, seed=args.seed, rules=rules)
     candidates = [] if args.k0_only else [item for item in valid if item[3]["p0"] < rules.band_low]
     scanned = Random(args.seed).sample(candidates, min(args.sample_size, len(candidates)))
-    scan_failed = False
-    for key, task, parsed, row in scanned:
+    async def scan(key, task, parsed, row):
         try:
             for k in parsed.startable_k[1:]:
                 row["positive"].append(await point(f"{key}/{args.solver_model}/{k}", task, parsed, k,
                                                    args.positive_k_rollouts))
         except Exception as exc:  # noqa: BLE001 - preserve the rest of the sampled cohort
-            errors.write(f"{key}/positive", {"error": f"{type(exc).__name__}: {exc}"})
+            await errors.write_task(key, f"{key}/positive", {"error": f"{type(exc).__name__}: {exc}"})
             row["positive"] = []
-            scan_failed = True
+            return False
+        return True
+
+    scan_failed = not all(await asyncio.gather(*(bounded(scan, *item) for item in scanned)))
     if args.neutral_ab:
         pairs = select_neutral_pairs(scanned, seed=args.seed, band_low=rules.band_low)
-        for (key, task, parsed, row), baseline in pairs:
+
+        async def compare(item, baseline):
+            key, task, parsed, row = item
             k = baseline["k"]
             try:
                 row["neutral"] = [await point(f"{key}/{args.solver_model}/{k}/neutral", task,
                                              parsed, k, args.positive_k_rollouts, neutral=True)]
             except Exception as exc:  # noqa: BLE001 - retain the other A/B observations
-                errors.write(f"{key}/neutral", {"error": f"{type(exc).__name__}: {exc}"})
-                scan_failed = True
+                await errors.write_task(key, f"{key}/neutral", {"error": f"{type(exc).__name__}: {exc}"})
+                return False
+            return True
+
+        scan_failed |= not all(await asyncio.gather(*(bounded(compare, *pair) for pair in pairs)))
     write_reports(args.out, output_rows, seed=args.seed, rules=rules)
     write_jsonl_atomic(args.out / "figure_inputs.jsonl", (
         {"model": args.solver_model, "task_id": row["task_id"], "p0": row["p0"],
@@ -248,6 +273,8 @@ def config_path():
 def parse_args():
     configs = tomllib.loads(config_path().read_text(encoding="utf-8"))["full_sweep"]
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--base", type=Path, default=config_path().with_name("base.toml"))
+    cli.add_argument("--gpus", type=int, help=argparse.SUPPRESS)
     cli.add_argument("--tasks", type=Path, nargs="+",
                      default=[Path(p) for p in os.environ.get("REWIND_HARBOR_TASKS", "").split(
                          os.pathsep) if p])
@@ -268,8 +295,10 @@ def parse_args():
     cli.add_argument("--k0-only", action="store_true", help=argparse.SUPPRESS)
     cli.add_argument("--sockets", nargs=2, help=argparse.SUPPRESS)
     args = cli.parse_args()
+    if args.gpus is None:
+        args.gpus = tomllib.loads(args.base.read_text(encoding="utf-8"))["gpus"]
     args.out = args.out.resolve()
-    if args.max_tasks < 1 or args.concurrency < 1 or args.solver_timeout < 1:
+    if args.max_tasks < 1 or args.concurrency < 1 or args.solver_timeout < 1 or args.gpus < 0:
         cli.error("max-tasks, concurrency and solver-timeout must be positive")
     return args
 

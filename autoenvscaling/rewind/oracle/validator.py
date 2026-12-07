@@ -1,5 +1,6 @@
 """Shared admission and restartable checks of candidate oracle splits."""
 
+import asyncio
 import json
 import shutil
 import tempfile
@@ -27,7 +28,7 @@ _PROBE_ENVIRONMENT_ERRORS = ENVIRONMENT_INFRA_ERROR_TYPES | BUILD_ERROR_TYPES | 
 
 async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunner, *,
                         ledger: BudgetLedger, records: Path, strict=True,
-                        timeout=120) -> ParsedTask | None:
+                        timeout=120, concurrency=1) -> ParsedTask | None:
     parsed = parse_task(task)
     relative_solution = Path("solution/solve.sh")
     source = (task.path / relative_solution).read_bytes()
@@ -43,21 +44,26 @@ async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunne
                 row = json.loads(line)
                 completed[row["check"]] = row["value"]
 
-    def save(name, value):
-        with records.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"check": name, "value": value}) + "\n")
-        completed[name] = value
+    journal_lock = asyncio.Lock()
+    gate = asyncio.Semaphore(concurrency)
+
+    async def save(name, value):
+        async with journal_lock:
+            with records.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"check": name, "value": value}) + "\n")
+            completed[name] = value
 
     def account(count):
         ledger.record(BudgetEvent(timestamp=time.time(), exp_name=ledger.exp_name,
                                   phase="validate", rollouts=count))
 
     if "admission" not in completed:
-        admission = await validate(task, settings, checks=EXECUTION_CHECKS, runner=runner)
+        with ledger.measure("validate"):
+            admission = await validate(task, settings, checks=EXECUTION_CHECKS, runner=runner)
         account(sum(check.data.get("reward") is not None for check in admission.checks))
         if has_infra_error(admission):
             raise RuntimeError("upstream admission encountered an infrastructure error")
-        save("admission", admission.to_dict())
+        await save("admission", admission.to_dict())
     admission = completed["admission"]
     if not admission["passed"]:
         return None
@@ -70,12 +76,13 @@ async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunne
             staged = Path(directory) / task.path.name
             shutil.copytree(task.path, staged)
             (staged / relative_solution).write_bytes(reassembled)
-            result = await runner.run(staged, AgentSpec.reference(), n_attempts=3,
-                                      label="rewind-stability")
+            with ledger.measure("validate"):
+                result = await runner.run(staged, AgentSpec.reference(), n_attempts=3,
+                                          label="rewind-stability")
         account(len(result.outcomes))
         if len(result.outcomes) != 3 or any(outcome.infra_error for outcome in result.outcomes):
             raise RuntimeError("oracle stability check did not complete three valid trials")
-        save(stability_check, result.rewards)
+        await save(stability_check, result.rewards)
     if completed[stability_check] != [1.0, 1.0, 1.0]:
         return None
 
@@ -92,7 +99,9 @@ async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunne
                         "prefix_timeout_sec": timeout, "strict_anti_cheat_check": strict},
                 timeout_sec=2 * timeout + 10,
             )
-            result = await runner.run(task.path, spec, label=f"rewind-{label}")
+            async with gate:
+                with ledger.measure("validate"):
+                    result = await runner.run(task.path, spec, label=f"rewind-{label}")
             account(len(result.outcomes))
             if not result.outcomes or result.outcomes[0].trial_dir is None:
                 raise RuntimeError(f"{label} did not return a Harbor trial")
@@ -102,13 +111,18 @@ async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunne
                 raise RuntimeError(f"{label} environment failure ({outcome.exception_type or 'infra'})")
             marker = outcome.trial_dir / "rewind" / "rewind-prefix-ok"
             accepted = marker.is_file() and outcome.scored and outcome.reward == 1.0
-            save(check_key, {"passed": accepted, "trial": outcome.to_dict()})
+            await save(check_key, {"passed": accepted, "trial": outcome.to_dict()})
         return completed[check_key]["passed"]
 
     starts = [0]
     if parsed.n_steps >= 3:
-        for k in range(1, parsed.n_steps):
-            if await probe(k):
+        keys = range(1, parsed.n_steps)
+        # Finish already-started probes and persist their verdicts on a peer fault.
+        results = await asyncio.gather(*(probe(k) for k in keys), return_exceptions=True)
+        for k, accepted in zip(keys, results, strict=True):
+            if isinstance(accepted, BaseException):
+                raise accepted
+            if accepted:
                 starts.append(k)
     return ParsedTask.model_validate({**parsed.model_dump(), "startable_k": starts,
                                       "sliceable": len(starts) > 1, "validated_3x": True,

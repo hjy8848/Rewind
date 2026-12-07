@@ -27,6 +27,7 @@ from autoenvscaling.rewind.calibration.full_sweep import (
 from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind.oracle import validator
 from autoenvscaling.rewind.reporting.stopgo_report import write_reports
+from autoenvscaling.rewind.runner import BoundedRunner
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.validation.harbor_runner import RunResult, TrialOutcome
 
@@ -152,10 +153,11 @@ async def test_probe_infrastructure_failure_is_not_cached(tmp_path, infra, excep
     with pytest.raises(RuntimeError, match="suffix-1 environment failure"):
         await validator.validate_task(HarborTask(tmp_path), Settings(), Runner(),
                                       ledger=ledger, records=records)
-    assert records.read_text() == initial
+    assert "isolated-suffix-1" not in records.read_text()
+    assert "isolated-suffix-2" in records.read_text()
     result = await validator.validate_task(HarborTask(tmp_path), Settings(), Runner(),
                                            ledger=ledger, records=records)
-    assert trials == ["rewind-suffix-1", "rewind-suffix-1", "rewind-suffix-2"]
+    assert trials == ["rewind-suffix-1", "rewind-suffix-2", "rewind-suffix-1"]
     assert result.startable_k == [0, 1, 2]
 
 
@@ -189,6 +191,39 @@ def test_coarse_grid_and_sweep_journal_report(tmp_path):
     assert "Zero score at k=0 | 0.0% | |" in report
     assert "Paired tasks: 1" in report
     assert "## trial" in (tmp_path / "audit_20_traces.md").read_text()
+
+
+@pytest.mark.parametrize(("hard", "total", "decision"), [
+    (45, 100, "Do not expand"), (30, 100, "Expand to 200 tasks"),
+    (20, 200, "Expand to 200 tasks"), (30, 200, "Do not expand"),
+])
+def test_stopgo_expansion_uses_ci_and_minimum_hard_count(tmp_path, hard, total, decision):
+    rows = [{"p0": 0.2}] * hard + [{"p0": 0.25}] * (total - hard)
+    write_reports(tmp_path, rows, seed=0)
+    result = (tmp_path / "week1_stopgo_summary.md").read_text()
+    assert f"Batch decision: {decision}." in result
+    assert f"({hard}/{total} too hard)" in result
+    assert "Wilson 95% CI" in result
+
+
+async def test_job_limit_is_shared_across_tasks():
+    import asyncio
+
+    active = 0
+    high = 0
+
+    class Runner:
+        async def run(self, task_dir, agent, **kwargs):
+            nonlocal active, high
+            active += 1
+            high = max(high, active)
+            await asyncio.sleep(0)
+            active -= 1
+            return task_dir
+
+    runner = BoundedRunner(Runner(), 2)
+    assert await asyncio.gather(*(runner.run(i, None) for i in range(5))) == list(range(5))
+    assert high == 2
 
 
 def test_rollout_estimate_and_one_neutral_point_for_at_most_15_tasks():

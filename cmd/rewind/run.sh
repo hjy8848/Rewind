@@ -12,10 +12,13 @@ case "${1:-}" in
     ;;
   sft)
     shift
-    exec "${PYTHON:-python3}" -m autoenvscaling.training.miles run --preset cold-start "$@"
+    exec "${PYTHON:-python3}" -m autoenvscaling.rewind.training.sft "$@"
+    ;;
+  freeze-holdout|prepare)
+    exec "${PYTHON:-python3}" -m autoenvscaling.rewind.training.prepare "$@"
     ;;
   *)
-    printf 'Usage: bash cmd/rewind/run.sh {week1|train|sft} [options]\n' >&2
+    printf 'Usage: bash cmd/rewind/run.sh {week1|freeze-holdout|prepare|train|sft} [options]\n' >&2
     exit 2
     ;;
 esac

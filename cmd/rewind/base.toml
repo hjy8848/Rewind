@@ -1,6 +1,7 @@
 # Shared REWIND configuration template. Experiment files supply condition-specific overrides.
 seed = 0
 work_dir = "runs"
+gpus = 0 # Set the number of GPUs allocated exclusively to this experiment.
 
 [sandbox]
 backend = "apptainer"
@@ -13,7 +14,8 @@ harbor_env = "singularity"
 # Set the trial limit for the allocated compute resources.
 
 [harness]
-# Set base_max_turns and use_neutral_prompt once the shared harness is selected.
+use_neutral_prompt = false
+# Set base_max_turns once the shared harness is selected.
 
 [oracle]
 max_steps = 10

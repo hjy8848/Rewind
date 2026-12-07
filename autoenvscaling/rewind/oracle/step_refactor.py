@@ -31,12 +31,13 @@ class TaskAnnotationClient:
 
     async def _complete(self, prompt: str, content: str) -> str:
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
-        async with httpx.AsyncClient(timeout=120, headers=headers) as client:
-            response = await client.post(f"{self.base_url.rstrip('/')}/chat/completions", json={
-                "model": self.model, "messages": [{"role": "system", "content": prompt},
-                                                  {"role": "user", "content": content}],
-            })
-            response.raise_for_status()
+        with self.ledger.measure("validate"):
+            async with httpx.AsyncClient(timeout=120, headers=headers) as client:
+                response = await client.post(f"{self.base_url.rstrip('/')}/chat/completions", json={
+                    "model": self.model, "messages": [{"role": "system", "content": prompt},
+                                                      {"role": "user", "content": content}],
+                })
+                response.raise_for_status()
         data = response.json()
         usage = data.get("usage") or {}
         self.ledger.record(BudgetEvent(

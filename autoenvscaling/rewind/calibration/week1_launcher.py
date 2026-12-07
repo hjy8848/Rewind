@@ -108,8 +108,12 @@ async def launch(args):
                      "solver_prompt_addendum_sha256": digest(NEUTRAL_PROMPT)})
     metadata = args.out / "run_meta.json"
     snapshot = json.loads(json.dumps(settings, default=str))
-    if metadata.exists() and json.loads(metadata.read_text(encoding="utf-8")) != snapshot:
-        raise ValueError("run configuration changed; select a new --out directory")
+    if metadata.exists():
+        previous = json.loads(metadata.read_text(encoding="utf-8"))
+        expandable = (previous.get("max_tasks") == 100 and args.max_tasks == 200
+                      and {**previous, "max_tasks": 200} == snapshot)
+        if previous != snapshot and not expandable:
+            raise ValueError("run configuration changed; select a new --out directory")
     metadata.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
     binary = os.environ.get("AES_APPTAINER_BIN") or shutil.which("apptainer")
     if not binary:
@@ -162,7 +166,8 @@ async def launch(args):
                        "--max-tasks", str(args.max_tasks), "--sample-size", str(args.sample_size),
                        "--concurrency", str(args.concurrency), "--seed", str(args.seed),
                        "--solver-timeout", str(args.solver_timeout), "--gpu-hours-total",
-                       str(args.gpu_hours_total), "--neutral-ab" if args.neutral_ab else "--no-neutral-ab",
+                       str(args.gpu_hours_total), "--gpus", str(args.gpus),
+                       "--neutral-ab" if args.neutral_ab else "--no-neutral-ab",
                        "--proposer-model", args.proposer_model,
                        "--solver-model", args.solver_model, "--sockets",
                        *socket_paths]
