@@ -33,7 +33,7 @@ class RewindRunner:
         self.strict = strict
 
     async def run(self, task_dir: Path, agent: AgentSpec, **kwargs):
-        if self.offline or self.prefix:
+        if self.offline or self.prefix or agent.kwargs.get("neutral_prompt"):
             variant = "PrefixPi" if self.offline else "NetworkPrefixPi"
             agent = replace(agent, import_path=f"autoenvscaling.rewind.agents.prefix_pi:{variant}",
                             kwargs={**agent.kwargs, "prefix_b64": self.prefix,

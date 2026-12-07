@@ -21,6 +21,7 @@ from autoenvscaling.rewind.schemas import (
     CalibrationResult,
     ParsedTask,
 )
+from autoenvscaling.rewind.training.prompt_builder import text_hint
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.validation.harbor_runner import TrialRunner
 
@@ -46,8 +47,9 @@ def coarse_grid(starts: list[int], n_steps: int) -> list[int]:
 
 
 class AccountedRunner:
-    def __init__(self, runner: TrialRunner, ledger: BudgetLedger):
+    def __init__(self, runner: TrialRunner, ledger: BudgetLedger, *, phase="calibrate"):
         self.runner, self.ledger = runner, ledger
+        self.phase = phase
         self.rollouts = 0
 
     async def run(self, task_dir, agent, *, n_attempts=1, **kwargs):
@@ -75,7 +77,7 @@ class AccountedRunner:
                     completion_tokens += usage.get("output") or 0
                     cost += (usage.get("cost") or {}).get("total") or 0.0
         self.ledger.record(BudgetEvent(
-            timestamp=time(), exp_name=self.ledger.exp_name, phase="calibrate", rollouts=n_attempts,
+            timestamp=time(), exp_name=self.ledger.exp_name, phase=self.phase, rollouts=n_attempts,
             api_prompt_tokens=prompt_tokens, api_completion_tokens=completion_tokens,
             api_cost_usd=cost,
         ))
@@ -120,10 +122,9 @@ async def calibrate(task: HarborTask, parsed: ParsedTask, solver: SolverEndpoint
         else:
             if base_max_turns is None or base_max_turns <= 0:
                 raise ValueError("text_hint requires a positive base_max_turns")
-            hints = "\n".join(step.script for step in parsed.steps[:k])
-            timeout = solver.timeout_sec * (base_max_turns + k) / base_max_turns
-            endpoint = replace(solver, timeout_sec=timeout)
-            logger.info("text_hint task=%s k=%d agent_timeout_sec=%.3f", parsed.task_id, k, timeout)
+            hints, endpoint = text_hint(parsed, k, solver, base_max_turns=base_max_turns)
+            logger.info("text_hint task=%s k=%d agent_timeout_sec=%.3f", parsed.task_id, k,
+                        endpoint.timeout_sec)
         trial_runner = RewindRunner(counted, offline=offline, prefix_b64=prefix, strict=strict)
 
         async def draw(n):

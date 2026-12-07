@@ -24,11 +24,12 @@ from autoenvscaling.rewind.oracle.validator import validate_task
 from autoenvscaling.rewind.reporting.stopgo_report import write_reports
 from autoenvscaling.rewind.runner import RewindRunner, offline_harbor, split_scripts
 from autoenvscaling.rewind.schemas import ParsedTask
+from autoenvscaling.rewind.training.prompt_builder import NEUTRAL_PROMPT
 from autoenvscaling.sandbox.apptainer_tasks import prepare_task
 from autoenvscaling.sandbox.model_proxy import LOOPBACK_RELAY
 from autoenvscaling.tasks import HarborTask
+from autoenvscaling.trajectories.export import write_jsonl_atomic
 
-NEUTRAL_PROMPT = "The workspace may already contain some progress. Inspect its current state first."
 NEUTRAL_SAMPLE_SIZE = 15
 MAX_POSITIVE_STARTS = 9  # The parser permits at most ten steps and leaves a nonempty suffix.
 
@@ -214,6 +215,12 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
                 errors.write(f"{key}/neutral", {"error": f"{type(exc).__name__}: {exc}"})
                 scan_failed = True
     write_reports(args.out, output_rows, seed=args.seed, rules=rules)
+    write_jsonl_atomic(args.out / "figure_inputs.jsonl", (
+        {"model": args.solver_model, "task_id": row["task_id"], "p0": row["p0"],
+         "task_category": row["task_category"], "positive": [
+             {"k": point["k"], "mean": point["mean"]} for point in row["positive"]
+         ]} for row in output_rows if "p0" in row
+    ))
     return int(scan_failed or sum("p0" in row for row in output_rows) != len(roots))
 
 
