@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 from pathlib import Path
 from time import time
 
@@ -11,10 +10,13 @@ from autoenvscaling.proposer.episode import EpisodeRunner
 from autoenvscaling.results import CalibrationReport, CheckResult, ValidationReport
 from autoenvscaling.rewind.calibration.calibrator import calibrate
 from autoenvscaling.rewind.oracle.validator import validate_task
+from autoenvscaling.rewind.runtime import (
+    append_jsonl,
+    load_jsonl_rows,
+    prepare_singularity_task,
+)
 from autoenvscaling.rewind.schemas import BudgetEvent
 from autoenvscaling.rewind.training.prompt_builder import configure_solver, shared_proposer_prompt
-from autoenvscaling.sandbox.apptainer_tasks import prepare_task
-from autoenvscaling.tasks import HarborTask
 from autoenvscaling.validation.admission import validate
 
 
@@ -53,15 +55,10 @@ def generation_factory(*, settings, bridge, runner, out, neutral, base_turns, he
             work.mkdir(parents=True, exist_ok=True)
             task = original
             if settings.sandbox.harbor_env == "singularity":
-                path = work / original.task_id
-                if not (work / "prepared").exists():
-                    shutil.copytree(original.path, path, dirs_exist_ok=True)
-                    builds = work / f"images-{os.urandom(5).hex()}"
-                    builds.mkdir()
-                    with bridge.ledger.measure("validate"):
-                        await prepare_task(path, builds, json.loads(os.environ["AES_APPTAINER_TASK_BASES"]))
-                    (work / "prepared").touch()
-                task = HarborTask(path)
+                bases = json.loads(os.environ["AES_APPTAINER_TASK_BASES"])
+                task = await prepare_singularity_task(
+                    original.path, work, original.task_id, bases, bridge.ledger,
+                )
             parsed = await validate_task(task, settings, runner, ledger=bridge.ledger,
                                          records=work / "validation.jsonl", concurrency=concurrency)
             if parsed is None:
@@ -84,10 +81,11 @@ def generation_factory(*, settings, bridge, runner, out, neutral, base_turns, he
                                      base_max_turns=base_turns)
             if result.admitted:
                 bridge.add_task(key, parsed, result, execution_path=task.path)
-                path = out / "generated_tasks.jsonl"
-                with path.open("a", encoding="utf-8") as stream:
-                    stream.write(json.dumps({"entry_id": key, "task": parsed.model_dump(),
-                                             "calibration": result.model_dump()}) + "\n")
+                append_jsonl(
+                    out / "generated_tasks.jsonl",
+                    {"entry_id": key, "task": parsed.model_dump(), "calibration": result.model_dump()},
+                    fsync=True,
+                )
             ratings = next((probe.rewards for probe in result.probes if probe.k == result.k_star),
                            result.probes[0].rewards)
             rules = settings.calibration
@@ -105,12 +103,9 @@ def generation_factory(*, settings, bridge, runner, out, neutral, base_turns, he
 
 
 def restore_generated(path: Path, bridge):
-    if not path.is_file():
-        return
     from autoenvscaling.rewind.schemas import CalibrationResult, ParsedTask
 
-    for line in path.read_text(encoding="utf-8").splitlines():
-        row = json.loads(line)
+    for row in load_jsonl_rows(path, allow_truncated_tail=True):
         parsed = ParsedTask.model_validate(row["task"])
         bridge.add_task(row["entry_id"], parsed,
                         CalibrationResult.model_validate(row["calibration"]),

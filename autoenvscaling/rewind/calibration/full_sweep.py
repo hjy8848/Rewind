@@ -16,16 +16,21 @@ from statistics import fmean, pstdev
 from autoenvscaling.calibration import band
 from autoenvscaling.calibration.solver import SolverEndpoint, run_solver
 from autoenvscaling.config import Settings
-from autoenvscaling.rewind.calibration.calibrator import AccountedRunner
+from autoenvscaling.rewind.calibration.calibrator import AccountedRunner, draw_scored
 from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind.oracle.step_parser import parse_task
 from autoenvscaling.rewind.oracle.step_refactor import TaskAnnotationClient
 from autoenvscaling.rewind.oracle.validator import validate_task
 from autoenvscaling.rewind.reporting.stopgo_report import write_reports
 from autoenvscaling.rewind.runner import BoundedRunner, RewindRunner, offline_harbor, split_scripts
+from autoenvscaling.rewind.runtime import (
+    append_jsonl,
+    load_jsonl_rows,
+    prepare_singularity_task,
+    require_loopback_network,
+)
 from autoenvscaling.rewind.schemas import ParsedTask
 from autoenvscaling.rewind.training.prompt_builder import NEUTRAL_PROMPT
-from autoenvscaling.sandbox.apptainer_tasks import prepare_task
 from autoenvscaling.sandbox.model_proxy import LOOPBACK_RELAY
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.trajectories.export import write_jsonl_atomic
@@ -61,39 +66,33 @@ class SweepJournal:
     def __init__(self, path: Path):
         self.path = path
         self.rows = {}
-        self.task_locks: dict[str, asyncio.Lock] = {}
-        if path.is_file():
-            with path.open(encoding="utf-8") as stream:
-                for line in stream:
-                    row = json.loads(line)
-                    self.rows[row["id"]] = row["value"]
+        self._write_lock = asyncio.Lock()
+        for row in load_jsonl_rows(path, allow_truncated_tail=True):
+            self.rows[row["id"]] = row["value"]
 
     def write(self, key, value):
-        with self.path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"id": key, "value": value}, ensure_ascii=False) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+        append_jsonl(self.path, {"id": key, "value": value}, fsync=True)
         self.rows[key] = value
 
     async def write_task(self, task_key, key, value):
-        async with self.task_locks.setdefault(task_key, asyncio.Lock()):
+        del task_key
+        async with self._write_lock:
             self.write(key, value)
 
 
-async def sweep(args, solver_port: int, proposer_port: int) -> int:
-    settings = Settings(work_dir=args.out)
-    settings.sandbox.harbor_env = "singularity"
+def _prepare_worker_environment(out: Path) -> dict[str, str]:
     bases = json.loads(os.environ["AES_APPTAINER_TASK_BASES"])
     runtime = os.environ.get("AES_APPTAINER_BIN") or shutil.which("apptainer")
     if not runtime or os.geteuid() != 0 or Path("/proc/self/uid_map").read_text().split()[:2] in (
         [], ["0", "0"],
     ):
         raise RuntimeError("week1 requires an isolated Apptainer worker")
-    if {line.partition(":")[0].strip() for line in
-            Path("/proc/net/dev").read_text().splitlines()[2:]} != {"lo"}:
-        raise RuntimeError("week1 worker must have a loopback-only network")
+    try:
+        require_loopback_network("week1 worker must have a loopback-only network")
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
     os.environ["AES_APPTAINER_BIN"] = runtime
-    tool_dir = args.out / "bin"
+    tool_dir = out / "bin"
     tool_dir.mkdir(exist_ok=True)
     wrapper = tool_dir / "singularity"
     wrapper.write_text('''#!/bin/bash
@@ -105,6 +104,13 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
 ''', encoding="utf-8")
     wrapper.chmod(0o700)
     os.environ["PATH"] = f"{tool_dir}{os.pathsep}{os.environ['PATH']}"
+    return bases
+
+
+async def sweep(args, solver_port: int, proposer_port: int) -> int:
+    settings = Settings(work_dir=args.out)
+    settings.sandbox.harbor_env = "singularity"
+    bases = _prepare_worker_environment(args.out)
     journal = SweepJournal(args.out / "sweep.jsonl")
     errors = SweepJournal(args.out / "errors.jsonl")
     ledger = BudgetLedger(args.out / "budget_ledger.jsonl", args.out.name,
@@ -139,7 +145,7 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
                 return await run_solver(task, endpoint, n=count, harbor_env="singularity",
                                         runner=wrapped)
 
-            trajectories = await band._draw_scored(draw, n)
+            trajectories = await draw_scored(draw, n)
             rewards = [trial.reward for trial in trajectories if trial.reward is not None]
             if len(rewards) != n:
                 raise band.SolverUnavailableError(f"{key}: received {len(rewards)} of {n} scores")
@@ -156,16 +162,8 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
         try:
             if any(p.is_symlink() for p in root.rglob("*")):
                 raise ValueError("Harbor seed directories must contain no symbolic links")
-            task_path = work / root.name
-            if not (work / "prepared").is_file():
-                work.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(root, task_path, dirs_exist_ok=True)
-                build = work / f"build-{os.urandom(5).hex()}"
-                build.mkdir()
-                with ledger.measure("validate"):
-                    await prepare_task(task_path, build, bases)
-                (work / "prepared").touch()
-            task = HarborTask(task_path)
+            task = await prepare_singularity_task(root, work, root.name, bases, ledger)
+            task_path = task.path
             marker = f"{key}/validated"
             script = root.joinpath("solution/solve.sh").read_text(encoding="utf-8")
             if marker not in journal.rows:

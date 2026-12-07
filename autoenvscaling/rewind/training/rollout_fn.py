@@ -1,6 +1,5 @@
 """Bind REWIND's sampling and review policy to the upstream self-play loop."""
 
-import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -8,6 +7,7 @@ from autoenvscaling.calibration.solver import run_solver
 from autoenvscaling.pool import ACTIVE, Pool
 from autoenvscaling.rewind.calibration.calibrator import AccountedRunner
 from autoenvscaling.rewind.runner import RewindRunner, split_scripts
+from autoenvscaling.rewind.runtime import append_jsonl
 from autoenvscaling.rewind.schemas import CalibrationResult, ParsedTask, StaircaseState
 from autoenvscaling.rewind.training.prompt_builder import configure_solver, text_hint
 from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
@@ -91,8 +91,7 @@ class RolloutBridge:
                "is_primary_k": primary, "valid_group": len(set(rewards)) > 1,
                "effective_timeout_sec": effective_timeout, "rewards": rewards,
                "state": state.model_dump()}
-        with self.journal.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(row) + "\n")
+        append_jsonl(self.journal, row)
 
     async def _draw(self, entry, task, n, endpoint, k, *, phase):
         if self.runner is None:

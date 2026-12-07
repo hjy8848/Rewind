@@ -46,6 +46,17 @@ def coarse_grid(starts: list[int], n_steps: int) -> list[int]:
     return sorted(grid | {starts[-1]})
 
 
+async def draw_scored(draw, n: int):
+    """Draw n solver attempts and top up unscored attempts once."""
+    attempts = await draw(n)
+    missing = n - sum(attempt.reward is not None for attempt in attempts)
+    if missing > 0:
+        logger.warning("%d of %d solver attempts produced no reward; retrying them once",
+                       missing, n)
+        attempts = [*attempts, *(await draw(missing))]
+    return attempts
+
+
 class AccountedRunner:
     def __init__(self, runner: TrialRunner, ledger: BudgetLedger, *, phase="calibrate"):
         self.runner, self.ledger = runner, ledger
@@ -68,6 +79,7 @@ class AccountedRunner:
                     try:
                         event = json.loads(line)
                     except json.JSONDecodeError:
+                        logger.debug("Skipping malformed JSON line in %s", log)
                         continue
                     if not isinstance(event, dict) or event.get("type") != "message_end":
                         continue
@@ -132,7 +144,7 @@ async def calibrate(task: HarborTask, parsed: ParsedTask, solver: SolverEndpoint
             return await run_solver(task, endpoint, n=n, harbor_env=settings.sandbox.harbor_env,
                                     runner=trial_runner, hints=hints)
 
-        attempts = await band._draw_scored(draw, total - len(rewards))
+        attempts = await draw_scored(draw, total - len(rewards))
         rewards.extend(attempt.reward for attempt in attempts if attempt.reward is not None)
         if len(rewards) < total:
             raise band.SolverUnavailableError(f"k={k} did not produce {total} valid rewards")

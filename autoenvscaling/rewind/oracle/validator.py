@@ -1,7 +1,6 @@
 """Shared admission and restartable checks of candidate oracle splits."""
 
 import asyncio
-import json
 import shutil
 import tempfile
 import time
@@ -11,6 +10,7 @@ from autoenvscaling.config import Settings
 from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind.oracle.step_parser import parse_task, strip_step_markers
 from autoenvscaling.rewind.runner import split_scripts
+from autoenvscaling.rewind.runtime import append_jsonl, load_jsonl_rows
 from autoenvscaling.rewind.schemas import BudgetEvent, ParsedTask
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.validation.admission import EXECUTION_CHECKS, has_infra_error, validate
@@ -37,20 +37,17 @@ async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunne
         raise ValueError(f"{task.task_id}: parsed steps changed the reference script bytes")
 
     records.parent.mkdir(parents=True, exist_ok=True)
-    completed = {}
-    if records.is_file():
-        with records.open(encoding="utf-8") as stream:
-            for line in stream:
-                row = json.loads(line)
-                completed[row["check"]] = row["value"]
+    completed = {
+        row["check"]: row["value"]
+        for row in load_jsonl_rows(records, allow_truncated_tail=True)
+    }
 
     journal_lock = asyncio.Lock()
     gate = asyncio.Semaphore(concurrency)
 
     async def save(name, value):
         async with journal_lock:
-            with records.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps({"check": name, "value": value}) + "\n")
+            append_jsonl(records, {"check": name, "value": value}, fsync=True)
             completed[name] = value
 
     def account(count):

@@ -14,6 +14,11 @@ from autoenvscaling.rewind.calibration.calibrator import calibrate
 from autoenvscaling.rewind.evaluation.heldout_runner import load_holdout
 from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind.runner import BoundedRunner, offline_harbor
+from autoenvscaling.rewind.runtime import (
+    append_jsonl,
+    load_jsonl_rows,
+    require_loopback_network,
+)
 from autoenvscaling.rewind.schemas import CalibrationResult, ParsedTask, StaircaseState
 from autoenvscaling.rewind.training.b2_sft_collector import collect_sft
 from autoenvscaling.rewind.training.generation import generation_factory, restore_generated
@@ -119,16 +124,120 @@ class BudgetedLoop(SelfPlayLoop):
         return await super().refresh(endpoint, step, events)
 
 
+async def _verify_and_write_metadata(
+    out: Path,
+    *,
+    condition: str,
+    config: dict,
+    holdout_digest: str,
+    solver_prompt: str,
+    proposer_prompt: str,
+    backend: str,
+    allow_commit_change: bool = False,
+) -> dict:
+    commit = await run_command(["git", "rev-parse", "HEAD"], timeout=10)
+    if commit.returncode:
+        raise ValueError("training needs a Git checkout for provenance")
+    meta = {
+        "condition": condition,
+        "configuration": config,
+        "git_commit": commit.stdout.decode().strip(),
+        "holdout_sha256": holdout_digest,
+        "solver_prompt_sha256": prompt_hash(solver_prompt),
+        "proposer_prompt_sha256": prompt_hash(proposer_prompt),
+        "backend": backend,
+    }
+    meta_path = out / "run_meta.json"
+    if meta_path.exists():
+        previous = json.loads(meta_path.read_bytes())
+        if allow_commit_change:
+            prev_core = {k: v for k, v in previous.items() if k not in {"git_commit", "resumed_from_commit"}}
+            curr_core = {k: v for k, v in meta.items() if k != "git_commit"}
+            if prev_core != curr_core:
+                raise ValueError("run configuration changed; select a fresh output directory")
+            if previous.get("git_commit") != meta["git_commit"]:
+                meta["resumed_from_commit"] = previous.get("git_commit")
+        elif previous != meta:
+            raise ValueError("run configuration changed; select a fresh output directory")
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return meta
+
+
+def _build_trainer(args, config: dict):
+    if config.get("sft_collect", {}).get("enabled"):
+        if not args.sft_checkpoint or latest_checkpoint(args.sft_checkpoint) is None:
+            raise ValueError("B2 RL requires --sft-checkpoint pointing to a completed Miles SFT run")
+        (args.out / "sft_warm_start.json").write_text(
+            json.dumps({"checkpoint_dir": str(args.sft_checkpoint.resolve())}) + "\n", encoding="utf-8",
+        )
+    if args.dry_run_steps is not None:
+        return FixedEndpointTrainer(SolverEndpoint.from_env(), out_dir=args.out / "batches")
+    if not args.bridge_dir:
+        raise ValueError("live RL requires --bridge-dir for a configured Miles worker")
+    return MilesBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url)
+
+
+async def _calibrate_initial_pool(
+    tasks: list[ParsedTask],
+    *,
+    results_path: Path,
+    endpoint,
+    settings: Settings,
+    mode: str,
+    runner,
+    ledger: BudgetLedger,
+    offline: bool,
+    base_turns: int,
+    concurrency: int,
+    pool: RewindPool,
+    bridge: RolloutBridge,
+    trainer,
+) -> None:
+    previous = {
+        row["task_id"]: CalibrationResult.model_validate(row)
+        for row in load_jsonl_rows(results_path, allow_truncated_tail=True)
+    }
+    gate = asyncio.Semaphore(concurrency)
+    write_lock = asyncio.Lock()
+
+    async def initialize(parsed: ParsedTask):
+        result = previous.get(parsed.task_id)
+        if result is not None:
+            return result
+        task = HarborTask(Path(parsed.task_dir))
+        async with gate:
+            if ledger.should_stop():
+                return None
+            result = await calibrate(
+                task, parsed, endpoint, settings, mode=mode, runner=runner,
+                ledger=ledger, offline=offline, strict=True, base_max_turns=base_turns,
+            )
+            async with write_lock:
+                append_jsonl(results_path, result.to_json(), fsync=True)
+        return result
+
+    results_by_task = await asyncio.gather(
+        *(initialize(parsed) for parsed in tasks), return_exceptions=True,
+    )
+    for parsed, result in zip(tasks, results_by_task, strict=True):
+        if isinstance(result, BaseException):
+            if ledger.should_stop():
+                await trainer.close()
+            raise result
+        if result is not None and result.admitted:
+            task = HarborTask(Path(parsed.task_dir))
+            entry = pool.admit(task, source="rewind", copy=False, calibration=result.model_dump())
+            bridge.add_task(entry.task_id, parsed, result)
+
+
 async def run(args, config):
     mode = config["calibrator"]["mode"]
     settings = Settings(work_dir=args.out)
     settings.sandbox.backend = config["sandbox"]["backend"]
     settings.sandbox.harbor_env = config["sandbox"]["harbor_env"]
     offline = settings.sandbox.harbor_env == "singularity"
-    if offline and (not Path("/proc/net/dev").exists() or {
-        line.partition(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]
-    } != {"lo"}):
-        raise ValueError("Singularity training must run inside the isolated Harbor worker")
+    if offline:
+        require_loopback_network("Singularity training must run inside the isolated Harbor worker")
     args.out.mkdir(parents=True, exist_ok=True)
     tasks = prepared_tasks(args.prepared_tasks, args.holdout)
     held_out, holdout_digest = load_holdout(args.holdout)
@@ -144,18 +253,17 @@ async def run(args, config):
     if args.dry_run_steps is None and not args.collect_sft and gpus < 1:
         raise ValueError("live RL requires the allocated GPU count in base.toml (gpus)")
     ledger = BudgetLedger(args.out / "budget_ledger.jsonl", args.out.name, budget, gpus=gpus)
-    commit = await run_command(["git", "rev-parse", "HEAD"], timeout=10)
-    if commit.returncode:
-        raise ValueError("training needs a Git checkout for provenance")
     condition = CONDITIONS.get(args.config.stem, args.config.stem)
-    meta = {"condition": condition, "configuration": config,
-            "git_commit": commit.stdout.decode().strip(), "holdout_sha256": holdout_digest,
-            "solver_prompt_sha256": prompt_hash(chat.system_prompt),
-            "proposer_prompt_sha256": prompt_hash(proposer), "backend": settings.sandbox.harbor_env}
-    meta_path = args.out / "run_meta.json"
-    if meta_path.exists() and json.loads(meta_path.read_bytes()) != meta:
-        raise ValueError("run configuration changed; select a fresh output directory")
-    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    await _verify_and_write_metadata(
+        args.out,
+        condition=condition,
+        config=config,
+        holdout_digest=holdout_digest,
+        solver_prompt=chat.system_prompt,
+        proposer_prompt=proposer,
+        backend=settings.sandbox.harbor_env,
+        allow_commit_change=getattr(args, "allow_commit_change", False),
+    )
     concurrency = config.get("concurrency", {}).get("trials", 8)
     backend = (offline_harbor(args.out / "jobs", 1) if offline else HarborRunner(
         args.out / "jobs", env_type=settings.sandbox.harbor_env, max_concurrent=1,
@@ -168,18 +276,8 @@ async def run(args, config):
                                   chat=chat, attempts_per_task=args.teacher_attempts)
         print(f"B2 SFT rows: {count}")
         return int(count == 0)
-    if config.get("sft_collect", {}).get("enabled"):
-        if not args.sft_checkpoint or latest_checkpoint(args.sft_checkpoint) is None:
-            raise ValueError("B2 RL requires --sft-checkpoint pointing to a completed Miles SFT run")
-        (args.out / "sft_warm_start.json").write_text(
-            json.dumps({"checkpoint_dir": str(args.sft_checkpoint.resolve())}) + "\n", encoding="utf-8",
-        )
-    if args.dry_run_steps is not None:
-        trainer = FixedEndpointTrainer(SolverEndpoint.from_env(), out_dir=args.out / "batches")
-    else:
-        if not args.bridge_dir:
-            raise ValueError("live RL requires --bridge-dir for a configured Miles worker")
-        trainer = MilesBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url)
+
+    trainer = _build_trainer(args, config)
     state_path = args.out / "rollout_groups.jsonl"
     proposer_model = config.get("models", {}).get("proposer_model", "")
     mode_config = FRONTIER if proposer_model else STATIC
@@ -202,49 +300,18 @@ async def run(args, config):
                            step=lambda: loop.state.solver_steps + 1, journal=state_path,
                            base_max_turns=base_turns, binary=config.get("reward_mode") == "binary",
                            neutral=neutral, condition=condition)
-    if state_path.is_file():
-        for line in state_path.read_text(encoding="utf-8").splitlines():
-            row = json.loads(line)
-            pool.staircase[row["task_id"]] = StaircaseState.model_validate(row["state"])
+    for row in load_jsonl_rows(state_path, allow_truncated_tail=True):
+        pool.staircase[row["task_id"]] = StaircaseState.model_validate(row["state"])
     restore_generated(args.out / "generated_tasks.jsonl", bridge)
     if proposer_model:
         loop.pipeline_factory = generation_factory(settings=settings, bridge=bridge, runner=runner,
                                                    out=args.out, neutral=neutral, base_turns=base_turns,
                                                    held_out=held_out, concurrency=concurrency)
-    results = args.out / "calibration.jsonl"
-    previous = {}
-    if results.is_file():
-        for line in results.read_text(encoding="utf-8").splitlines():
-            recorded = CalibrationResult.model_validate_json(line)
-            previous[recorded.task_id] = recorded
-    gate = asyncio.Semaphore(concurrency)
-    task_locks = {task.task_id: asyncio.Lock() for task in tasks}
-
-    async def initialize(parsed):
-        task = HarborTask(Path(parsed.task_dir))
-        result = previous.get(parsed.task_id)
-        if result is None:
-            async with gate, task_locks[parsed.task_id]:
-                if ledger.should_stop():
-                    return None
-                result = await calibrate(task, parsed, endpoint, settings, mode=mode, runner=runner,
-                                         ledger=ledger, offline=offline, strict=True,
-                                         base_max_turns=base_turns)
-                with results.open("a", encoding="utf-8") as stream:
-                    stream.write(result.to_json() + "\n")
-        return result
-
-    results_by_task = await asyncio.gather(*(initialize(parsed) for parsed in tasks),
-                                           return_exceptions=True)
-    for parsed, result in zip(tasks, results_by_task, strict=True):
-        if isinstance(result, BaseException):
-            if ledger.should_stop():
-                await trainer.close()
-            raise result
-        if result is not None and result.admitted:
-            task = HarborTask(Path(parsed.task_dir))
-            entry = pool.admit(task, source="rewind", copy=False, calibration=result.model_dump())
-            bridge.add_task(entry.task_id, parsed, result)
+    await _calibrate_initial_pool(
+        tasks, results_path=args.out / "calibration.jsonl", endpoint=endpoint, settings=settings,
+        mode=mode, runner=runner, ledger=ledger, offline=offline, base_turns=base_turns,
+        concurrency=concurrency, pool=pool, bridge=bridge, trainer=trainer,
+    )
     pool.save()
     loop.rollout_fn = bridge.rollout_fn
     loop.review_fn = bridge.review_fn
@@ -280,6 +347,8 @@ def main(argv=None):
     cli.add_argument("--collect-sft", action="store_true")
     cli.add_argument("--teacher-attempts", type=int, default=4)
     cli.add_argument("--sft-checkpoint", type=Path, help="completed Miles SFT run to use for B2")
+    cli.add_argument("--allow-commit-change", action="store_true",
+                     help="allow resuming in --out after a Git commit change if config is unchanged")
     args = cli.parse_args(argv)
     if args.dry_run_steps is not None and args.dry_run_steps < 1:
         cli.error("dry-run-steps must be positive")

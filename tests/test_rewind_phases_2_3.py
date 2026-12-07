@@ -192,3 +192,94 @@ def test_gpu_meter_counts_parallel_calibration_once(tmp_path, monkeypatch):
     assert ledger.totals(phase="train").gpu_seconds == 4.0
     assert ledger.totals(phase="calibrate").gpu_seconds == 10.0
     assert ledger.totals().gpu_seconds == 14.0
+
+
+async def test_workspace_check_ignores_unrelated_rewind_named_files(tmp_path):
+    import asyncio
+    import shlex
+
+    from autoenvscaling.rewind.agents.prefix_pi import WorkspaceArtifactError, check_workspace
+
+    workspace = tmp_path / "app"
+    workspace.mkdir()
+    elsewhere = tmp_path / "usr" / "bin"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "rewind-helper").touch()
+
+    class Environment:
+        async def exec(self, *, command, timeout_sec, user):
+            command = command.replace("find / ", f"find {shlex.quote(str(tmp_path))} ")
+            process = await asyncio.create_subprocess_exec(
+                "bash", "-c", command, cwd=workspace, env={"HOME": str(workspace)},
+            )
+            return SimpleNamespace(return_code=await process.wait())
+
+    await check_workspace(Environment(), 5)
+    (elsewhere / "rewind-suffix.log").touch()
+    with pytest.raises(WorkspaceArtifactError):
+        await check_workspace(Environment(), 5)
+
+
+def test_load_jsonl_rows_tolerates_truncated_tail_only(tmp_path):
+    from autoenvscaling.rewind.runtime import append_jsonl, load_jsonl_rows
+
+    journal = tmp_path / "journal.jsonl"
+    append_jsonl(journal, {"id": "a", "value": 1}, fsync=True)
+    with journal.open("a", encoding="utf-8") as stream:
+        stream.write('{"id": "b", "value":')
+    assert load_jsonl_rows(journal, allow_truncated_tail=True) == [{"id": "a", "value": 1}]
+    with pytest.raises(json.JSONDecodeError):
+        load_jsonl_rows(journal, allow_truncated_tail=False)
+
+    corrupted = tmp_path / "midfile.jsonl"
+    corrupted.write_text('{"id": "a"}\n{broken\n{"id": "c"}\n', encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError):
+        load_jsonl_rows(corrupted, allow_truncated_tail=True)
+
+
+def test_ledger_incremental_sync_and_truncation_reset(tmp_path):
+    from autoenvscaling.rewind.schemas import BudgetEvent
+
+    path = tmp_path / "budget.jsonl"
+    ledger = budget_module.BudgetLedger(path, "exp", gpu_hours_total=1.0)
+    ledger.record(BudgetEvent(timestamp=1.0, exp_name="exp", phase="calibrate", gpu_seconds=100.0))
+    assert ledger.totals().gpu_seconds == 100.0
+    ledger.record(BudgetEvent(timestamp=2.0, exp_name="exp", phase="train", gpu_seconds=250.0))
+    assert ledger.totals().gpu_seconds == 350.0
+    assert ledger.totals(phase="train").gpu_seconds == 250.0
+    # Rewriting/truncating the file resets the incremental offset cleanly.
+    path.write_text(
+        BudgetEvent(timestamp=3.0, exp_name="exp", phase="train", gpu_seconds=50.0).to_json() + "\n",
+        encoding="utf-8",
+    )
+    assert ledger.totals().gpu_seconds == 50.0
+
+
+async def test_verify_metadata_allow_commit_change(tmp_path, monkeypatch):
+    commits = iter(["commit-aaa", "commit-bbb", "commit-bbb", "commit-ccc"])
+
+    async def fake_git(argv, *, timeout):
+        assert argv == ["git", "rev-parse", "HEAD"]
+        return SimpleNamespace(returncode=0, stdout=f"{next(commits)}\n".encode())
+
+    monkeypatch.setattr(train, "run_command", fake_git)
+    kwargs = {
+        "condition": "rewind",
+        "config": {"seed": 0},
+        "holdout_digest": "h1",
+        "solver_prompt": "s1",
+        "proposer_prompt": "p1",
+        "backend": "docker",
+    }
+    await train._verify_and_write_metadata(tmp_path, **kwargs)
+    with pytest.raises(ValueError, match="run configuration changed"):
+        await train._verify_and_write_metadata(tmp_path, **kwargs)
+    resumed = await train._verify_and_write_metadata(
+        tmp_path, allow_commit_change=True, **kwargs,
+    )
+    assert resumed["git_commit"] == "commit-bbb"
+    assert resumed["resumed_from_commit"] == "commit-aaa"
+    with pytest.raises(ValueError, match="run configuration changed"):
+        await train._verify_and_write_metadata(
+            tmp_path, allow_commit_change=True, **{**kwargs, "config": {"seed": 1}},
+        )

@@ -6,6 +6,7 @@ from pathlib import Path
 from autoenvscaling.calibration.solver import run_solver
 from autoenvscaling.rewind.calibration.calibrator import AccountedRunner
 from autoenvscaling.rewind.runner import RewindRunner
+from autoenvscaling.rewind.runtime import append_jsonl, load_jsonl_rows
 from autoenvscaling.trajectories.export import ChatFormat, turns_to_messages, write_jsonl_atomic
 
 
@@ -35,9 +36,7 @@ async def collect_sft(tasks, teacher, *, runner, settings, ledger, out: Path,
         raise ValueError("B2 needs a positive rejection budget and the shared tool schema")
     out.mkdir(parents=True, exist_ok=True)
     journal = out / "b2_attempts.jsonl"
-    previous = []
-    if journal.is_file():
-        previous = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+    previous = load_jsonl_rows(journal, allow_truncated_tail=True)
     wrapped = RewindRunner(AccountedRunner(runner, ledger, phase="sft_collect"),
                            offline=settings.sandbox.harbor_env == "singularity")
     active = set()
@@ -55,8 +54,7 @@ async def collect_sft(tasks, teacher, *, runner, settings, ledger, out: Path,
             trajectory = found[0]
             row = {"key": key, "trajectory": json.loads(trajectory.to_json()),
                    "sft": _sft_row(task.task_id, trajectory, chat)}
-            with journal.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+            append_jsonl(journal, row, fsync=True)
             records.append(row)
             previous.append(row)
     return write_jsonl_atomic(out / "b2_sft.jsonl", (row["sft"] for row in previous
