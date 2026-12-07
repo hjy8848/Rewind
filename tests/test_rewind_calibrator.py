@@ -39,3 +39,34 @@ async def test_k_zero_matches_upstream_and_b1_without_extra_rollouts(
         assert calls == expected_calls
         assert report.to_dict() == upstream.to_dict()
         assert settings.calibration.hint_probe_below_band
+
+
+async def test_only_filter_only_preserves_the_below_band_hint_probe(tmp_path, monkeypatch):
+    task = HarborTask(tmp_path / "task")
+    solution = task.path / "solution"
+    solution.mkdir(parents=True)
+    (solution / "solve.sh").write_text("#!/bin/bash\npython3 /solution/fix.py\n")
+    endpoint = SolverEndpoint(base_url="http://solver.test/v1", model="fake-solver")
+    calls = []
+
+    async def fake_solve(task, solver, *, n, harbor_env, hints, runner):
+        calls.append((n, hints))
+        return [SolverTrajectory(trajectory_id=str(index), task_id=task.task_id,
+                                 model=solver.model, reward=0.0 if hints is None else 1.0)
+                for index in range(n)]
+
+    monkeypatch.setattr(band, "run_solver", fake_solve)
+    upstream = await band.calibrate(task, endpoint, Settings(work_dir=tmp_path / "upstream"))
+    assert calls == [(4, None), (1, band.reference_hints(task))]
+    assert calls[-1][1] and "python3 /solution/fix.py" in calls[-1][1]
+    for mode in ("filter_only", "rewind", "text_hint"):
+        calls.clear()
+        report = await calibrate_at_zero(task, endpoint, Settings(work_dir=tmp_path / mode),
+                                         mode=mode)
+        assert report.verdict == upstream.verdict == "too_hard"
+        if mode == "filter_only":
+            assert calls == [(4, None), (1, band.reference_hints(task))]
+            assert report.hint_probe_reward == upstream.hint_probe_reward == 1.0
+        else:
+            assert calls == [(4, None)]
+            assert report.hint_probe_reward is None

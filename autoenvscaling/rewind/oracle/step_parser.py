@@ -10,8 +10,14 @@ from autoenvscaling.tasks import HarborTask
 
 _MARKER = re.compile(r"^# STEP[ \t]+[0-9]+(?:[ \t]*:[ \t]*|[ \t]+|$)(.*)$")
 _SESSION_COMMANDS = {"cd", "export", "alias", "unset", "echo", "set"}
+_PREAMBLE_COMMANDS = (_SESSION_COMMANDS - {"echo"}) | {"shopt", "trap"}
 _SHELL_OPERATORS = re.compile(r"^[();<>|&]+$")
 _COMMAND_SEPARATORS = {";", "&&", "||", "|"}
+_QUOTED_WORD_OR_BOUNDARY = re.compile(
+    r"'[^']*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`|\\.|"
+    r"(?<![^\s;&|()])#.*|(?<!;);(?![;&])|[{}()]|<<|['\"`\\]$"
+)
+_COMPOUND_COMMAND = re.compile(r"^\s*(?:if|for|select|while|until|case|function|coproc)\b")
 _DAEMON = re.compile(
     r"\b(?:systemctl|nohup|supervisord|daemon)\b"
     r"|\bservice[ \t]+\S+[ \t]+(?:start|restart)\b"
@@ -19,7 +25,7 @@ _DAEMON = re.compile(
 )
 
 
-def _is_session_only(script: str) -> bool:
+def _is_session_only(script: str, commands: set[str] = _SESSION_COMMANDS) -> bool:
     for line in script.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -37,7 +43,7 @@ def _is_session_only(script: str) -> bool:
         expect_command = True
         for token in tokens:
             if expect_command:
-                if token not in _SESSION_COMMANDS:
+                if token not in commands:
                     return False
                 expect_command = False
             elif token in _COMMAND_SEPARATORS:
@@ -49,21 +55,69 @@ def _is_session_only(script: str) -> bool:
     return True
 
 
+def _line_parts(line: str) -> tuple[list[str], str, bool]:
+    """Find unquoted command separators and a comment in a simple shell line."""
+    parts: list[str] = []
+    offset = 0
+    for match in _QUOTED_WORD_OR_BOUNDARY.finditer(line):
+        value = match[0]
+        if value.startswith("#"):
+            return parts + [line[offset:match.start()]], line[match.start():], False
+        if value == ";":
+            parts.append(line[offset:match.end()])
+            offset = match.end()
+        elif value in {"{", "}", "(", ")", "<<", "'", '"', "`", "\\"}:
+            return [line], "", True
+    return parts + [line[offset:]], "", False
+
+
+def _partition_preamble(lines: list[str]) -> tuple[str, str]:
+    preamble: list[str] = []
+    first_step: list[str] = []
+    for index, line in enumerate(lines):
+        parts, comment, complex_syntax = _line_parts(line.rstrip("\r\n"))
+        if complex_syntax or any(_COMPOUND_COMMAND.match(part) for part in parts):
+            # Keep compound commands, continuations and here-documents intact.
+            first_step.extend(lines[index:])
+            break
+        if len(parts) == 1:
+            target = preamble if _is_session_only(parts[0], _PREAMBLE_COMMANDS) else first_step
+            target.append(line)
+            continue
+        for part in parts:
+            if part.strip():
+                target = preamble if _is_session_only(part, _PREAMBLE_COMMANDS) else first_step
+                target.append(part.strip().removesuffix(";") + "\n")
+        if comment:
+            preamble.append(comment + "\n")
+    return "".join(preamble), "".join(first_step)
+
+
 def parse_steps(script: str, *, max_steps: int = 10) -> tuple[str, list[OracleStep]]:
     """Preserve Bash lines and coalesce boundaries that leave no filesystem progress."""
     if not 3 <= max_steps <= 10:
         raise ValueError("max_steps must be between 3 and 10")
-    preamble: list[str] = []
-    lines = preamble
+    header: list[str] = []
+    lines = header
     blocks: list[tuple[str, list[str]]] = []
     for line in script.splitlines(keepends=True):
-        marker = _MARKER.fullmatch(line.rstrip("\r\n"))
+        marker = _MARKER.fullmatch(line.strip())
+        if not marker and not blocks and ";" in line:
+            parts, comment, _ = _line_parts(line.rstrip("\r\n"))
+            marker = _MARKER.fullmatch(comment)
+            if marker:
+                header.append("".join(parts) + "\n")
         if marker:
             lines = []
             blocks.append((marker[1].strip(), lines))
         else:
             lines.append(line)
 
+    if not blocks:
+        return script, []
+    preamble, first_step = _partition_preamble(header)
+    if first_step:
+        blocks[0][1].insert(0, first_step)
     merged: list[tuple[str, str]] = []
     pending: list[str] = []
     for title, lines in blocks:
@@ -90,7 +144,7 @@ def parse_steps(script: str, *, max_steps: int = 10) -> tuple[str, list[OracleSt
         ))
         for index, (title, body) in enumerate(merged, start=1)
     ]
-    return "".join(preamble), steps
+    return preamble, steps
 
 
 def parse_task(task: HarborTask, *, max_steps: int = 10) -> ParsedTask:

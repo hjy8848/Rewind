@@ -4,6 +4,30 @@ from autoenvscaling.rewind.oracle.step_parser import parse_steps, parse_task
 from autoenvscaling.tasks import HarborTask
 
 
+def test_side_effecting_header_command_moves_to_first_step():
+    preamble, steps = parse_steps("set -e; mkdir data; cd /app; # STEP 1: build\ntouch result\n")
+    assert preamble == "set -e\ncd /app\n"
+    assert steps[0].title == "build"
+    assert steps[0].script == "mkdir data\ntouch result\n"
+
+
+def test_header_preserves_session_directives_but_moves_effects():
+    preamble, steps = parse_steps(
+        "#!/bin/bash\n# bootstrap\n\nshopt -s nullglob\ntrap 'echo done; echo end' EXIT\n"
+        "echo 'data; # STEP 99' > file\nexport MODE=test\n# STEP 1\ncp file result\n"
+    )
+    assert preamble == (
+        "#!/bin/bash\n# bootstrap\n\nshopt -s nullglob\ntrap 'echo done; echo end' EXIT\n"
+        "export MODE=test\n"
+    )
+    assert steps[0].script == "echo 'data; # STEP 99' > file\ncp file result\n"
+
+
+def test_unmarked_script_is_returned_verbatim():
+    script = "#!/bin/bash\r\nset -e; mkdir data\r\necho '# STEP 1' > data/result"
+    assert parse_steps(script) == (script, [])
+
+
 def test_merges_session_only_steps_and_preserves_program():
     preamble, steps = parse_steps(
         "#!/bin/bash\nset -eo pipefail\n"
