@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Iterator
 
 from autoenvscaling.rewind.schemas import OracleStep, ParsedTask
 from autoenvscaling.tasks import HarborTask
@@ -17,7 +18,6 @@ _QUOTED_WORD_OR_BOUNDARY = re.compile(
     r"'[^']*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`|\\.|"
     r"(?<![^\s;&|()])#.*|(?<!;);(?![;&])|[{}()]|<<|['\"`\\]$"
 )
-_COMPOUND_COMMAND = re.compile(r"^\s*(?:if|for|select|while|until|case|function|coproc)\b")
 _DAEMON = re.compile(
     r"\b(?:systemctl|nohup|supervisord|daemon)\b"
     r"|\bservice[ \t]+\S+[ \t]+(?:start|restart)\b"
@@ -72,25 +72,38 @@ def _line_parts(line: str) -> tuple[list[str], str, bool]:
 
 
 def _partition_preamble(lines: list[str]) -> tuple[str, str]:
-    preamble: list[str] = []
-    first_step: list[str] = []
     for index, line in enumerate(lines):
-        parts, comment, complex_syntax = _line_parts(line.rstrip("\r\n"))
-        if complex_syntax or any(_COMPOUND_COMMAND.match(part) for part in parts):
-            # Keep compound commands, continuations and here-documents intact.
-            first_step.extend(lines[index:])
-            break
-        if len(parts) == 1:
-            target = preamble if _is_session_only(parts[0], _PREAMBLE_COMMANDS) else first_step
-            target.append(line)
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        for part in parts:
-            if part.strip():
-                target = preamble if _is_session_only(part, _PREAMBLE_COMMANDS) else first_step
-                target.append(part.strip().removesuffix(";") + "\n")
-        if comment:
-            preamble.append(comment + "\n")
-    return "".join(preamble), "".join(first_step)
+        parts, _, complex_syntax = _line_parts(line.rstrip("\r\n"))
+        if complex_syntax or not _is_session_only("".join(parts), _PREAMBLE_COMMANDS):
+            return "".join(lines[:index]), "".join(lines[index:])
+    return "".join(lines), ""
+
+
+def _marked_lines(script: str) -> Iterator[tuple[str, str | None]]:
+    seen_marker = False
+    for line in script.splitlines(keepends=True):
+        marker = _MARKER.fullmatch(line.strip())
+        if marker:
+            seen_marker = True
+            yield "", marker[1].strip()
+            continue
+        if not seen_marker and ";" in line:
+            content = line.rstrip("\r\n")
+            parts, comment, _ = _line_parts(content)
+            marker = _MARKER.fullmatch(comment)
+            if marker and "".join(parts).rstrip().endswith(";"):
+                seen_marker = True
+                # A legacy inline marker is a comment. Keep its command and line ending.
+                yield "".join(parts) + line[len(content):], marker[1].strip()
+                continue
+        yield line, None
+
+
+def strip_step_markers(script: str) -> str:
+    """Remove milestone comments while retaining the original command bytes."""
+    return "".join(content for content, _ in _marked_lines(script))
 
 
 def parse_steps(script: str, *, max_steps: int = 10) -> tuple[str, list[OracleStep]]:
@@ -100,18 +113,12 @@ def parse_steps(script: str, *, max_steps: int = 10) -> tuple[str, list[OracleSt
     header: list[str] = []
     lines = header
     blocks: list[tuple[str, list[str]]] = []
-    for line in script.splitlines(keepends=True):
-        marker = _MARKER.fullmatch(line.strip())
-        if not marker and not blocks and ";" in line:
-            parts, comment, _ = _line_parts(line.rstrip("\r\n"))
-            marker = _MARKER.fullmatch(comment)
-            if marker:
-                header.append("".join(parts) + "\n")
-        if marker:
+    for content, title in _marked_lines(script):
+        if content:
+            lines.append(content)
+        if title is not None:
             lines = []
-            blocks.append((marker[1].strip(), lines))
-        else:
-            lines.append(line)
+            blocks.append((title, lines))
 
     if not blocks:
         return script, []
@@ -149,7 +156,7 @@ def parse_steps(script: str, *, max_steps: int = 10) -> tuple[str, list[OracleSt
 
 def parse_task(task: HarborTask, *, max_steps: int = 10) -> ParsedTask:
     preamble, steps = parse_steps(
-        (task.path / "solution" / "solve.sh").read_text(encoding="utf-8"), max_steps=max_steps
+        (task.path / "solution" / "solve.sh").read_bytes().decode("utf-8"), max_steps=max_steps
     )
     return ParsedTask(
         task_id=task.task_id,

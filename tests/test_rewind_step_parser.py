@@ -1,14 +1,14 @@
 import pytest
 
-from autoenvscaling.rewind.oracle.step_parser import parse_steps, parse_task
+from autoenvscaling.rewind.oracle.step_parser import parse_steps, parse_task, strip_step_markers
 from autoenvscaling.tasks import HarborTask
 
 
 def test_side_effecting_header_command_moves_to_first_step():
     preamble, steps = parse_steps("set -e; mkdir data; cd /app; # STEP 1: build\ntouch result\n")
-    assert preamble == "set -e\ncd /app\n"
+    assert preamble == ""
     assert steps[0].title == "build"
-    assert steps[0].script == "mkdir data\ntouch result\n"
+    assert steps[0].script == "set -e; mkdir data; cd /app; \ntouch result\n"
 
 
 def test_header_preserves_session_directives_but_moves_effects():
@@ -18,9 +18,24 @@ def test_header_preserves_session_directives_but_moves_effects():
     )
     assert preamble == (
         "#!/bin/bash\n# bootstrap\n\nshopt -s nullglob\ntrap 'echo done; echo end' EXIT\n"
-        "export MODE=test\n"
     )
-    assert steps[0].script == "echo 'data; # STEP 99' > file\ncp file result\n"
+    assert steps[0].script == "echo 'data; # STEP 99' > file\nexport MODE=test\ncp file result\n"
+
+
+def test_reconstruction_matches_original_bytes_without_step_markers(tmp_path):
+    header = b"#!/bin/bash\r\nset -e  # keep spacing\r\n\r\n"
+    prologue = b"mkdir data; cd /app  \r\nexport MODE=test\r\n"
+    body = b"echo '# STEP 90' > result\r\n"
+    tail = b"\tcd /app\r\ncp result final"
+    script = header + prologue + b"# STEP 1: build\r\n" + body + b"# STEP 2\r\n" + tail
+    (tmp_path / "solution").mkdir()
+    (tmp_path / "solution" / "solve.sh").write_bytes(script)
+    parsed = parse_task(HarborTask(tmp_path))
+    assert parsed.preamble.encode() == header
+    assert parsed.steps[0].script.encode() == prologue + body
+    reconstructed = (parsed.preamble + "".join(step.script for step in parsed.steps)).encode()
+    assert reconstructed == header + prologue + body + tail
+    assert reconstructed == strip_step_markers(script.decode()).encode()
 
 
 def test_unmarked_script_is_returned_verbatim():
