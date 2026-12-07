@@ -266,3 +266,64 @@ async def test_b3_scales_timeout_and_preserves_pi_options(tmp_path, monkeypatch,
                                         base_max_turns=20)
     assert result.k_star == 1 and calls == [(105.0, 4), (110.0, 4), (105.0, 4)]
     assert "agent_timeout_sec=105.000" in caplog.text
+
+
+async def test_week1_docker_backend_runs_without_apptainer(tmp_path, monkeypatch):
+    from autoenvscaling.rewind.calibration import full_sweep
+
+    seed = tmp_path / "seeds" / "sample-task"
+    (seed / "solution").mkdir(parents=True)
+    (seed / "task.toml").write_text("[task]\nname = 'sample-task'\n")
+    (seed / "instruction.md").write_text("Solve it.")
+    (seed / "solution" / "solve.sh").write_text(
+        "# STEP 1\ntouch a\n# STEP 2\ntouch b\n# STEP 3\ntouch c\n"
+    )
+
+    async def fake_git(argv, *, timeout):
+        assert argv == ["git", "rev-parse", "HEAD"]
+        return SimpleNamespace(returncode=0, stdout=b"docker-test-commit\n")
+
+    async def fake_validate(task, settings, runner, *, ledger, records, concurrency):
+        assert settings.sandbox.harbor_env == "docker"
+        return validator.parse_task(task).model_copy(update={
+            "validated_3x": True, "sliceable": True, "startable_k": [0, 1],
+        })
+
+    seen_envs = []
+
+    async def fake_solve(task, endpoint, *, n, harbor_env, runner):
+        from autoenvscaling.trajectories.schema import SolverTrajectory
+
+        seen_envs.append((harbor_env, runner.offline, bool(runner.prefix)))
+        reward = 0.0 if not runner.prefix else 0.5
+        return [SolverTrajectory(trajectory_id=f"t-{i}", task_id=task.task_id,
+                                 model=endpoint.model, reward=reward) for i in range(n)]
+
+    class FakeAnnotator:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def classify(self, instruction, script):
+            return "multi_stage_build"
+
+    monkeypatch.setattr(full_sweep, "run_command", fake_git)
+    monkeypatch.setattr(full_sweep, "validate_task", fake_validate)
+    monkeypatch.setattr(full_sweep, "run_solver", fake_solve)
+    monkeypatch.setattr(full_sweep, "TaskAnnotationClient", FakeAnnotator)
+    monkeypatch.setenv("AES_SOLVER_BASE_URL", "http://solver.test/v1")
+    monkeypatch.setenv("AES_PROPOSER_BASE_URL", "http://proposer.test/v1")
+
+    out = tmp_path / "out"
+    args = SimpleNamespace(
+        tasks=[tmp_path / "seeds"], out=out, max_tasks=10, k0_rollouts=8,
+        positive_k_rollouts=8, sample_size=30, concurrency=2, solver_timeout=60,
+        gpu_hours_total=1.0, gpus=0, seed=0, neutral_ab=False,
+        backend="docker", proposer_model="proposer-m", solver_model="solver-m",
+        models=None, k0_only=False, sockets=None,
+    )
+    assert await full_sweep.run_docker(args) == 0
+    meta = json.loads((out / "run_meta.json").read_text())
+    assert meta["backend"] == "docker" and meta["git_commit"] == "docker-test-commit"
+    assert (out / "week1_stopgo_summary.md").is_file()
+    assert (out / "figure_inputs.jsonl").is_file()
+    assert seen_envs == [("docker", False, False), ("docker", False, True)]

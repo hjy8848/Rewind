@@ -5,21 +5,27 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tomllib
+from copy import copy
 from dataclasses import asdict, replace
 from pathlib import Path
 from random import Random
 from statistics import fmean, pstdev
 
 from autoenvscaling.calibration import band
-from autoenvscaling.calibration.solver import SolverEndpoint, run_solver
+from autoenvscaling.calibration.solver import PI_VERSION, SolverEndpoint, run_solver
 from autoenvscaling.config import Settings
 from autoenvscaling.rewind.calibration.calibrator import AccountedRunner, draw_scored
 from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind.oracle.step_parser import parse_task
-from autoenvscaling.rewind.oracle.step_refactor import TaskAnnotationClient
+from autoenvscaling.rewind.oracle.step_refactor import (
+    CLASSIFY_PROMPT,
+    REFRACTOR_PROMPT,
+    TaskAnnotationClient,
+)
 from autoenvscaling.rewind.oracle.validator import validate_task
 from autoenvscaling.rewind.reporting.stopgo_report import write_reports
 from autoenvscaling.rewind.runner import BoundedRunner, RewindRunner, offline_harbor, split_scripts
@@ -31,9 +37,11 @@ from autoenvscaling.rewind.runtime import (
 )
 from autoenvscaling.rewind.schemas import ParsedTask
 from autoenvscaling.rewind.training.prompt_builder import NEUTRAL_PROMPT
+from autoenvscaling.sandbox.docker_backend import run_command
 from autoenvscaling.sandbox.model_proxy import LOOPBACK_RELAY
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.trajectories.export import write_jsonl_atomic
+from autoenvscaling.validation.harbor_runner import HarborRunner
 
 NEUTRAL_SAMPLE_SIZE = 15
 MAX_POSITIVE_STARTS = 9  # The parser permits at most ten steps and leaves a nonempty suffix.
@@ -107,20 +115,117 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
     return bases
 
 
-async def sweep(args, solver_port: int, proposer_port: int) -> int:
+def _api_key_env(role: str) -> str:
+    default = f"AES_{role}_API_KEY"
+    name = os.environ.get(f"REWIND_{role}_API_KEY_ENV", default)
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name):
+        raise ValueError(f"expected an environment variable name for the {role} key")
+    if name != default and not os.environ.get(name):
+        raise ValueError(f"{name} is unset")
+    return name
+
+
+def _validate_docker_configuration(args) -> None:
+    missing = []
+    if not args.tasks:
+        missing.append("REWIND_HARBOR_TASKS or --tasks")
+    for name in ("AES_PROPOSER_BASE_URL", "AES_SOLVER_BASE_URL"):
+        if not os.environ.get(name):
+            missing.append(name)
+    for role in ("proposer", "solver"):
+        if not getattr(args, f"{role}_model"):
+            missing.append(f"AES_{role.upper()}_MODEL")
+    if missing:
+        raise ValueError("missing week1 configuration: " + ", ".join(missing))
+
+
+async def _write_docker_metadata(args) -> None:
+    args.out.mkdir(parents=True, exist_ok=True)
+    commit = await run_command(["git", "rev-parse", "HEAD"], timeout=10)
+    if commit.returncode:
+        raise RuntimeError("could not identify the REWIND checkout commit")
+    settings = {key: value for key, value in vars(args).items() if key != "sockets"}
+    settings.update({
+        "backend": "docker",
+        "week1_toml": config_path().read_text(encoding="utf-8"),
+        "git_commit": commit.stdout.decode().strip(),
+        "proposer_prompt_sha256": digest(REFRACTOR_PROMPT + "\n" + CLASSIFY_PROMPT),
+        "pi_version": PI_VERSION,
+        "solver_prompt_addendum_sha256": digest(NEUTRAL_PROMPT),
+    })
+    metadata = args.out / "run_meta.json"
+    snapshot = json.loads(json.dumps(settings, default=str))
+    if metadata.exists():
+        previous = json.loads(metadata.read_text(encoding="utf-8"))
+        expandable = (previous.get("max_tasks") == 100 and args.max_tasks == 200
+                      and {**previous, "max_tasks": 200} == snapshot)
+        if previous != snapshot and not expandable:
+            raise ValueError("run configuration changed; select a new --out directory")
+    metadata.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+
+
+async def run_docker(args) -> int:
+    if args.models:
+        status = 0
+        for model in dict.fromkeys(args.models):
+            child = copy(args)
+            child.models = None
+            child.k0_only = True
+            child.solver_model = model
+            child.out = args.out / f"size-{digest(model)[:12]}"
+            status |= await run_docker(child)
+        return status
+    _validate_docker_configuration(args)
+    roots = task_roots(args.tasks, args.max_tasks)
+    if not roots:
+        raise ValueError("no Harbor task directories found")
+    k0, positive, neutral = estimated_rollouts(args, len(roots))
+    print(f"Estimated solver rollouts (upper bound, before retries): {k0 + positive + neutral} "
+          f"(k=0 {k0} + positive-k sweep {positive} + A/B extra {neutral}; "
+          f"concurrency {args.concurrency}, backend docker)", flush=True)
+    await _write_docker_metadata(args)
+    return await sweep(args, backend="docker")
+
+
+async def sweep(args, solver_port: int | None = None, proposer_port: int | None = None, *,
+                backend: str = "apptainer") -> int:
+    offline = backend != "docker"
+    harbor_env = "singularity" if offline else "docker"
     settings = Settings(work_dir=args.out)
-    settings.sandbox.harbor_env = "singularity"
-    bases = _prepare_worker_environment(args.out)
+    settings.sandbox.backend = backend
+    settings.sandbox.harbor_env = harbor_env
+    bases = _prepare_worker_environment(args.out) if offline else None
     journal = SweepJournal(args.out / "sweep.jsonl")
     errors = SweepJournal(args.out / "errors.jsonl")
     ledger = BudgetLedger(args.out / "budget_ledger.jsonl", args.out.name,
                           gpu_hours_total=args.gpu_hours_total, gpus=args.gpus)
-    runner = BoundedRunner(offline_harbor(args.out / "jobs", 1), args.concurrency)
-    solver = SolverEndpoint(base_url=f"http://127.0.0.1:{solver_port}/v1",
-                            api_key_env="REWIND_LOOPBACK_KEY", model=args.solver_model,
-                            install_hosts=(), timeout_sec=args.solver_timeout)
-    annotator = TaskAnnotationClient(f"http://127.0.0.1:{proposer_port}/v1",
-                                    args.proposer_model.removeprefix("openai/"), None, ledger)
+    if offline:
+        if solver_port is None or proposer_port is None:
+            raise RuntimeError("apptainer sweep requires loopback model proxy ports")
+        base_runner = offline_harbor(args.out / "jobs", 1)
+        solver = SolverEndpoint(base_url=f"http://127.0.0.1:{solver_port}/v1",
+                                api_key_env="REWIND_LOOPBACK_KEY", model=args.solver_model,
+                                install_hosts=(), timeout_sec=args.solver_timeout)
+        annotator = TaskAnnotationClient(f"http://127.0.0.1:{proposer_port}/v1",
+                                         args.proposer_model.removeprefix("openai/"), None, ledger)
+    else:
+        base_runner = HarborRunner(args.out / "jobs", env_type="docker", max_concurrent=1)
+        solver_key_env = _api_key_env("SOLVER")
+        proposer_key = os.environ.get(_api_key_env("PROPOSER"))
+        solver = SolverEndpoint(
+            base_url=os.environ["AES_SOLVER_BASE_URL"],
+            api_key_env=solver_key_env,
+            model=args.solver_model,
+            timeout_sec=args.solver_timeout,
+            public_network=os.environ.get("AES_SOLVER_NETWORK") == "public",
+        )
+        annotator = TaskAnnotationClient(
+            os.environ["AES_PROPOSER_BASE_URL"],
+            args.proposer_model.removeprefix("openai/"),
+            proposer_key,
+            ledger,
+        )
+    runner = BoundedRunner(base_runner, args.concurrency)
     roots = task_roots(args.tasks, args.max_tasks)
     if not roots:
         raise ValueError("no Harbor task directories found")
@@ -138,11 +243,11 @@ async def sweep(args, solver_port: int, proposer_port: int) -> int:
             if neutral:
                 endpoint = replace(solver, agent_kwargs={**solver.agent_kwargs,
                                                          "neutral_prompt": NEUTRAL_PROMPT})
-            wrapped = RewindRunner(AccountedRunner(runner, ledger), offline=True,
+            wrapped = RewindRunner(AccountedRunner(runner, ledger), offline=offline,
                                    prefix_b64=prefix, strict=True)
 
             async def draw(count):
-                return await run_solver(task, endpoint, n=count, harbor_env="singularity",
+                return await run_solver(task, endpoint, n=count, harbor_env=harbor_env,
                                         runner=wrapped)
 
             trajectories = await draw_scored(draw, n)
@@ -162,7 +267,15 @@ async def sweep(args, solver_port: int, proposer_port: int) -> int:
         try:
             if any(p.is_symlink() for p in root.rglob("*")):
                 raise ValueError("Harbor seed directories must contain no symbolic links")
-            task = await prepare_singularity_task(root, work, root.name, bases, ledger)
+            if offline:
+                task = await prepare_singularity_task(root, work, root.name, bases, ledger)
+            else:
+                staged_path = work / root.name
+                if not (work / "prepared").is_file():
+                    work.mkdir(parents=True, exist_ok=True)
+                    shutil.copytree(root, staged_path, dirs_exist_ok=True)
+                    (work / "prepared").touch()
+                task = HarborTask(staged_path)
             task_path = task.path
             marker = f"{key}/validated"
             script = root.joinpath("solution/solve.sh").read_text(encoding="utf-8")
@@ -287,6 +400,8 @@ def parse_args():
     cli.add_argument("--gpu-hours-total", type=float, default=0)
     cli.add_argument("--seed", type=int, default=0)
     cli.add_argument("--neutral-ab", action=argparse.BooleanOptionalAction, default=True)
+    cli.add_argument("--backend", choices=["apptainer", "docker"], default="apptainer",
+                     help="sandbox backend for week1 sweep (default: apptainer)")
     cli.add_argument("--proposer-model", default=os.environ.get("AES_PROPOSER_MODEL"))
     cli.add_argument("--solver-model", default=os.environ.get("AES_SOLVER_MODEL"))
     cli.add_argument("--models", nargs="+", help="run the same cohort at k=0 for each model ID")
@@ -309,6 +424,11 @@ if __name__ == "__main__":
     args = parse_args()
     if args.sockets:
         raise SystemExit(asyncio.run(worker(args)))
+    if args.backend == "docker":
+        try:
+            raise SystemExit(asyncio.run(run_docker(args)))
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
     from autoenvscaling.rewind.calibration.week1_launcher import launch
     try:
         raise SystemExit(asyncio.run(launch(args)))
