@@ -13,7 +13,16 @@ from autoenvscaling.rewind.runner import split_scripts
 from autoenvscaling.rewind.schemas import BudgetEvent, ParsedTask
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.validation.admission import EXECUTION_CHECKS, has_infra_error, validate
-from autoenvscaling.validation.harbor_runner import AgentSpec, TrialRunner
+from autoenvscaling.validation.harbor_runner import (
+    BUILD_ERROR_TYPES,
+    ENVIRONMENT_INFRA_ERROR_TYPES,
+    AgentSpec,
+    TrialRunner,
+)
+
+_PROBE_ENVIRONMENT_ERRORS = ENVIRONMENT_INFRA_ERROR_TYPES | BUILD_ERROR_TYPES | {
+    "RewindEnvironmentError",
+}
 
 
 async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunner, *,
@@ -70,15 +79,16 @@ async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunne
     if completed[stability_check] != [1.0, 1.0, 1.0]:
         return None
 
-    async def probe(k, mode):
-        label = f"{mode}-{k}"
-        if label not in completed:
+    async def probe(k):
+        label = f"suffix-{k}"
+        check_key = f"isolated-{label}"
+        if check_key not in completed:
             prefix, suffix = split_scripts(parsed, k)
             spec = AgentSpec(
                 name="rewind-oracle-split",
                 import_path="autoenvscaling.rewind.agents.oracle_split:OracleSplitAgent",
-                kwargs={"mode": mode, "k": k, "prefix_b64": prefix,
-                        "suffix_b64": suffix if mode == "suffix" else "",
+                kwargs={"mode": "suffix", "k": k, "prefix_b64": prefix,
+                        "suffix_b64": suffix,
                         "prefix_timeout_sec": timeout, "strict_anti_cheat_check": strict},
                 timeout_sec=2 * timeout + 10,
             )
@@ -87,17 +97,18 @@ async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunne
             if not result.outcomes or result.outcomes[0].trial_dir is None:
                 raise RuntimeError(f"{label} did not return a Harbor trial")
             outcome = result.outcomes[0]
-            marker = outcome.trial_dir / "agent" / "rewind-prefix-ok"
-            accepted = marker.is_file() and (mode == "prefix" or (
-                outcome.scored and outcome.reward == 1.0 and not outcome.exception_type
-            ))
-            save(label, {"passed": accepted, "trial": outcome.to_dict()})
-        return completed[label]["passed"]
+            if (outcome.infra_error or outcome.failed_phase == "environment"
+                    or outcome.exception_type in _PROBE_ENVIRONMENT_ERRORS):
+                raise RuntimeError(f"{label} environment failure ({outcome.exception_type or 'infra'})")
+            marker = outcome.trial_dir / "rewind" / "rewind-prefix-ok"
+            accepted = marker.is_file() and outcome.scored and outcome.reward == 1.0
+            save(check_key, {"passed": accepted, "trial": outcome.to_dict()})
+        return completed[check_key]["passed"]
 
     starts = [0]
     if parsed.n_steps >= 3:
         for k in range(1, parsed.n_steps):
-            if await probe(k, "prefix") and await probe(k, "suffix"):
+            if await probe(k):
                 starts.append(k)
     return ParsedTask.model_validate({**parsed.model_dump(), "startable_k": starts,
                                       "sliceable": len(starts) > 1, "validated_3x": True,

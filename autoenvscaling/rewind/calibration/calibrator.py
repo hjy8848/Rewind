@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import replace
 from statistics import fmean, pvariance
 from time import time
@@ -22,6 +23,8 @@ from autoenvscaling.rewind.schemas import (
 )
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.validation.harbor_runner import TrialRunner
+
+logger = logging.getLogger(__name__)
 
 
 async def calibrate_at_zero(task: HarborTask, solver: SolverEndpoint, settings: Settings, *,
@@ -115,11 +118,12 @@ async def calibrate(task: HarborTask, parsed: ParsedTask, solver: SolverEndpoint
         if mode == "rewind":
             prefix, _ = split_scripts(parsed, k)
         else:
-            if base_max_turns is None:
-                raise ValueError("text_hint requires base_max_turns")
+            if base_max_turns is None or base_max_turns <= 0:
+                raise ValueError("text_hint requires a positive base_max_turns")
             hints = "\n".join(step.script for step in parsed.steps[:k])
-            endpoint = replace(solver, agent_kwargs={**solver.agent_kwargs,
-                                                    "max_turns": base_max_turns + k})
+            timeout = solver.timeout_sec * (base_max_turns + k) / base_max_turns
+            endpoint = replace(solver, timeout_sec=timeout)
+            logger.info("text_hint task=%s k=%d agent_timeout_sec=%.3f", parsed.task_id, k, timeout)
         trial_runner = RewindRunner(counted, offline=offline, prefix_b64=prefix, strict=strict)
 
         async def draw(n):

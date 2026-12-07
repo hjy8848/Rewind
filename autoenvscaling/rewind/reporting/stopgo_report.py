@@ -7,6 +7,8 @@ from pathlib import Path
 from random import Random
 from statistics import fmean, pstdev
 
+from autoenvscaling.config import CalibrationSettings
+
 
 def _ratio(numerator, denominator):
     return numerator / denominator if denominator else None
@@ -16,12 +18,21 @@ def _format(value):
     return f"{value:.1%}" if value is not None else "N/A"
 
 
-def write_reports(out: Path, rows: list[dict], *, seed: int) -> None:
+def write_reports(out: Path, rows: list[dict], *, seed: int,
+                  rules: CalibrationSettings | None = None) -> None:
+    if rules is None:
+        rules = CalibrationSettings()
+
+    def in_band(point):
+        return (rules.band_low <= point["mean"] <= rules.band_high
+                and point["std"] >= rules.min_reward_std)
+
     scored = [row for row in rows if row.get("p0") is not None]
     scanned = [row for row in scored if row.get("positive")]
+    hard = _ratio(sum(row["p0"] < rules.band_low for row in scored), len(scored))
     zero = _ratio(sum(row["p0"] == 0 for row in scored), len(scored))
-    recovered = _ratio(sum(any(0.25 <= p["mean"] <= 0.75 and p["std"] >= 0.1
-                               for p in row["positive"]) for row in scanned), len(scanned))
+    recovered = _ratio(sum(any(in_band(p) for p in row["positive"]) for row in scanned),
+                       len(scanned))
     eligible = [row for row in rows if row.get("n_steps", 0) >= 3]
     sliceable = _ratio(sum(len(row["startable_k"]) > 1 for row in eligible), len(eligible))
     coverage = _ratio(sum(len(row["startable_k"]) - 1 for row in eligible),
@@ -34,7 +45,8 @@ def write_reports(out: Path, rows: list[dict], *, seed: int) -> None:
              f"Scanned at positive k: {len(scanned)}.")
     lines = ["# REWIND week 1", "", sizes, "", "| Check | Observed | Result |",
              "| --- | ---: | --- |",
-             f"| Zero score at k=0 | {_format(zero)} | {check(zero, 0.30)} |",
+             f"| Too hard at k=0 (mean < {rules.band_low:g}) | {_format(hard)} | {check(hard, 0.30)} |",
+             f"| Zero score at k=0 | {_format(zero)} | |",
              f"| Recovered with variance | {_format(recovered)} | {check(recovered, 0.50)} |",
              f"| Sliceable among 3+ steps | {_format(sliceable)} | {check(sliceable, 0.70)} |",
              f"| Legal positive starts among potential starts | {_format(coverage)} | |",
@@ -57,16 +69,21 @@ def write_reports(out: Path, rows: list[dict], *, seed: int) -> None:
     samples = [trial for row in scanned for point in row["positive"] for trial in point["trials"]]
     audit = Random(seed).sample(samples, min(20, len(samples)))
     lines += ["", f"Audit sample: {len(audit)} trajectories.", "", "## Neutral prompt A/B", ""]
-    compared = [row for row in scanned if row.get("neutral")]
+    compared = []
+    for row in scanned:
+        for neutral in row.get("neutral", []):
+            baseline = next((point for point in row["positive"] if point["k"] == neutral["k"]), None)
+            if baseline is not None:
+                compared.append((baseline, neutral))
     if compared:
-        lines += ["| Condition | Recovered | Downward adjacent pairs |", "| --- | ---: | ---: |"]
-        for condition in ("positive", "neutral"):
-            recoveries = sum(any(0.25 <= p["mean"] <= 0.75 and p["std"] >= 0.1
-                                 for p in row[condition]) for row in compared)
-            pairs = [(a["mean"], b["mean"]) for row in compared
-                     for a, b in pairwise(row[condition])]
-            lines.append(f"| {condition} | {_format(recoveries / len(compared))} | "
-                         f"{_format(_ratio(sum(a > b for a, b in pairs), len(pairs)))} |")
+        lines += [f"Paired tasks: {len(compared)}.", "",
+                  "| Condition | Mean reward at matched k | In band with variance |",
+                  "| --- | ---: | ---: |"]
+        for name, points in zip(("No prompt", "Neutral prompt"), zip(*compared, strict=True),
+                                strict=True):
+            mean = fmean(point["mean"] for point in points)
+            rate = fmean(in_band(point) for point in points)
+            lines.append(f"| {name} | {mean:.3f} | {_format(rate)} |")
     else:
         lines.append("No paired observations.")
     (out / "week1_stopgo_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

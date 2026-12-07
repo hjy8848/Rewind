@@ -11,7 +11,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from autoenvscaling.calibration.solver import PI_VERSION
-from autoenvscaling.rewind.calibration.full_sweep import NEUTRAL_PROMPT, config_path, digest
+from autoenvscaling.rewind.calibration.full_sweep import (
+    NEUTRAL_PROMPT,
+    config_path,
+    digest,
+    estimated_rollouts,
+    task_roots,
+)
 from autoenvscaling.rewind.oracle.step_refactor import CLASSIFY_PROMPT, REFRACTOR_PROMPT
 from autoenvscaling.sandbox.docker_backend import run_command
 from autoenvscaling.sandbox.model_proxy import ModelProxy
@@ -83,6 +89,13 @@ async def launch(args):
             status |= await launch(child)
         return status
     bases = _configuration(args)
+    roots = task_roots(args.tasks, args.max_tasks)
+    if not roots:
+        raise ValueError("no Harbor task directories found")
+    k0, sweep, neutral = estimated_rollouts(args, len(roots))
+    print(f"Estimated solver rollouts (upper bound, before retries): {k0 + sweep + neutral} "
+          f"(k=0 {k0} + positive-k sweep {sweep} + A/B extra {neutral}; "
+          f"concurrency {args.concurrency})", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
     commit = await run_command(["git", "rev-parse", "HEAD"], timeout=10)
     if commit.returncode:

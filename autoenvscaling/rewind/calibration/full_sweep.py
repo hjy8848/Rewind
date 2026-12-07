@@ -29,6 +29,31 @@ from autoenvscaling.sandbox.model_proxy import LOOPBACK_RELAY
 from autoenvscaling.tasks import HarborTask
 
 NEUTRAL_PROMPT = "The workspace may already contain some progress. Inspect its current state first."
+NEUTRAL_SAMPLE_SIZE = 15
+MAX_POSITIVE_STARTS = 9  # The parser permits at most ten steps and leaves a nonempty suffix.
+
+
+def task_roots(paths: list[Path], limit: int) -> list[Path]:
+    return sorted({item.parent.resolve() for path in paths for item in (
+        [path / "task.toml"] if (path / "task.toml").is_file() else path.glob("*/task.toml")
+    )})[:limit]
+
+
+def estimated_rollouts(args, task_count: int) -> tuple[int, int, int]:
+    scan_tasks = 0 if args.k0_only else min(task_count, args.sample_size)
+    ab_tasks = min(scan_tasks, NEUTRAL_SAMPLE_SIZE) if args.neutral_ab else 0
+    return (task_count * args.k0_rollouts,
+            scan_tasks * MAX_POSITIVE_STARTS * args.positive_k_rollouts,
+            ab_tasks * args.positive_k_rollouts)
+
+
+def select_neutral_pairs(scanned, *, seed: int, band_low: float):
+    eligible = []
+    for item in scanned:
+        baseline = next((p for p in item[3]["positive"] if p["mean"] >= band_low), None)
+        if baseline is not None:
+            eligible.append((item, baseline))
+    return Random(seed).sample(eligible, min(NEUTRAL_SAMPLE_SIZE, len(eligible)))
 
 
 class SweepJournal:
@@ -84,9 +109,7 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
                             install_hosts=(), timeout_sec=args.solver_timeout)
     annotator = TaskAnnotationClient(f"http://127.0.0.1:{proposer_port}/v1",
                                     args.proposer_model.removeprefix("openai/"), None, ledger)
-    roots = sorted({p.parent.resolve() for path in args.tasks for p in (
-        [path / "task.toml"] if (path / "task.toml").is_file() else path.glob("*/task.toml")
-    )})[:args.max_tasks]
+    roots = task_roots(args.tasks, args.max_tasks)
     if not roots:
         raise ValueError("no Harbor task directories found")
     output_rows, valid = [], []
@@ -96,7 +119,8 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
             prefix = split_scripts(parsed, k)[0] if k else ""
             endpoint = solver
             if neutral:
-                endpoint = replace(solver, agent_kwargs={"neutral_prompt": NEUTRAL_PROMPT})
+                endpoint = replace(solver, agent_kwargs={**solver.agent_kwargs,
+                                                         "neutral_prompt": NEUTRAL_PROMPT})
             wrapped = RewindRunner(AccountedRunner(runner, ledger), offline=True,
                                    prefix_b64=prefix, strict=True)
 
@@ -164,24 +188,32 @@ exec "$AES_APPTAINER_BIN" "${args[@]}"
         except Exception as exc:  # noqa: BLE001 - one failed task must not stop the sweep
             errors.write(key, {"error": f"{type(exc).__name__}: {exc}"})
 
-    candidates = valid if args.max_tasks <= 3 else [item for item in valid if item[3]["p0"] == 0]
-    if args.k0_only:
-        candidates = []
+    rules = settings.calibration
+    # Persist the first gate before making any positive-k solver calls.
+    write_reports(args.out, output_rows, seed=args.seed, rules=rules)
+    candidates = [] if args.k0_only else [item for item in valid if item[3]["p0"] < rules.band_low]
+    scanned = Random(args.seed).sample(candidates, min(args.sample_size, len(candidates)))
     scan_failed = False
-    for key, task, parsed, row in Random(args.seed).sample(candidates,
-                                                            min(args.sample_size, len(candidates))):
+    for key, task, parsed, row in scanned:
         try:
             for k in parsed.startable_k[1:]:
                 row["positive"].append(await point(f"{key}/{args.solver_model}/{k}", task, parsed, k,
                                                    args.positive_k_rollouts))
-                if args.neutral_ab:
-                    row["neutral"].append(await point(f"{key}/{args.solver_model}/{k}/neutral", task,
-                                                      parsed, k, args.positive_k_rollouts, True))
         except Exception as exc:  # noqa: BLE001 - preserve the rest of the sampled cohort
             errors.write(f"{key}/positive", {"error": f"{type(exc).__name__}: {exc}"})
-            row["positive"], row["neutral"] = [], []
+            row["positive"] = []
             scan_failed = True
-    write_reports(args.out, output_rows, seed=args.seed)
+    if args.neutral_ab:
+        pairs = select_neutral_pairs(scanned, seed=args.seed, band_low=rules.band_low)
+        for (key, task, parsed, row), baseline in pairs:
+            k = baseline["k"]
+            try:
+                row["neutral"] = [await point(f"{key}/{args.solver_model}/{k}/neutral", task,
+                                             parsed, k, args.positive_k_rollouts, neutral=True)]
+            except Exception as exc:  # noqa: BLE001 - retain the other A/B observations
+                errors.write(f"{key}/neutral", {"error": f"{type(exc).__name__}: {exc}"})
+                scan_failed = True
+    write_reports(args.out, output_rows, seed=args.seed, rules=rules)
     return int(scan_failed or sum("p0" in row for row in output_rows) != len(roots))
 
 
@@ -218,7 +250,7 @@ def parse_args():
     cli.add_argument("--positive-k-rollouts", type=int, default=configs["positive_k_rollouts"],
                      choices=[8])
     cli.add_argument("--sample-size", type=int, choices=range(30, 51), default=40)
-    cli.add_argument("--concurrency", type=int, default=2)
+    cli.add_argument("--concurrency", type=int, default=configs["concurrency"])
     cli.add_argument("--solver-timeout", type=int, default=1800)
     cli.add_argument("--gpu-hours-total", type=float, default=0)
     cli.add_argument("--seed", type=int, default=0)

@@ -13,35 +13,58 @@ _OPTIONS = {"prefix_b64", "hint_text", "prefix_timeout_sec", "strict_anti_cheat_
             "neutral_prompt"}
 _CHECK = (
     'test ! -s "${HOME}/.bash_history" && test ! -e /solution/solve.sh '
-    '&& test -z "$(find . -name solve.sh -print -quit)"'
+    '&& oracle=$(find . -name solve.sh -print -quit) && test -z "$oracle" '
+    '&& rewind=$(find / -ignore_readdir_race -name "rewind-*" -print -quit) '
+    '&& test -z "$rewind"'
 )
+
+
+class RewindEnvironmentError(RuntimeError):
+    """The backend did not complete a REWIND shell operation."""
+
+
+class WorkspaceArtifactError(RuntimeError):
+    """The workspace failed the oracle artifact check."""
+
+
+def diagnostics_dir(agent_logs: Path) -> Path:
+    directory = agent_logs.parent / "rewind"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    return directory
+
+
+async def exec_as_trial_agent(environment, **kwargs):
+    # Harbor's installed agent uses user=None for exec_as_agent, which also
+    # selects the default trial user for an import-path agent.
+    try:
+        return await environment.exec(user=None, **kwargs)
+    except Exception as error:  # noqa: BLE001 - backend errors may echo oracle commands
+        raise RewindEnvironmentError(f"REWIND environment exec failed: {type(error).__name__}") from None
 
 
 def encode_script(preamble: str, script: str) -> str:
     return base64.b64encode(f"set -eo pipefail\n{preamble}{script}".encode()).decode("ascii")
 
 
-async def execute_script(execute, encoded: str, logs_dir: Path, label: str, timeout: int) -> None:
+async def execute_script(environment, encoded: str, diagnostics: Path, label: str,
+                         timeout: int) -> bool:
     base64.b64decode(encoded, validate=True)
-    try:
-        result = await execute(
-            command=f"echo {encoded} | base64 -d | env -u HISTFILE HISTSIZE=0 bash -s",
-            timeout_sec=timeout,
-        )
-    except Exception as error:  # noqa: BLE001 - backend errors may echo the encoded script
-        raise RuntimeError(f"REWIND {label} exec failed: {type(error).__name__}") from None
-    (logs_dir / f"rewind-{label}.log").write_text(
+    result = await exec_as_trial_agent(
+        environment,
+        command=f"set -o pipefail; echo {encoded} | base64 -d | env -u HISTFILE HISTSIZE=0 bash -s",
+        timeout_sec=timeout,
+    )
+    (diagnostics / f"rewind-{label}.log").write_text(
         f"return_code={result.return_code}\n{result.stdout or ''}\n{result.stderr or ''}",
         encoding="utf-8",
     )
-    if result.return_code != 0:
-        raise RuntimeError(f"REWIND {label} failed with exit code {result.return_code}")
+    return result.return_code == 0
 
 
-async def check_workspace(execute, timeout: int) -> None:
-    result = await execute(command=_CHECK, timeout_sec=timeout)
+async def check_workspace(environment, timeout: int) -> None:
+    result = await exec_as_trial_agent(environment, command=_CHECK, timeout_sec=timeout)
     if result.return_code != 0:
-        raise RuntimeError("REWIND workspace contains oracle or shell history artifacts")
+        raise WorkspaceArtifactError("REWIND workspace did not pass the oracle artifact check")
 
 
 class _PrefixMixin:
@@ -66,14 +89,14 @@ class _PrefixMixin:
 
     async def install(self, environment):
         if self.prefix_b64:
-            async def execute(**kwargs):
-                return await self.exec_as_agent(environment, **kwargs)
-
-            await execute_script(execute, self.prefix_b64, self.logs_dir, "prefix",
-                                 self.prefix_timeout_sec)
+            diagnostics = diagnostics_dir(self.logs_dir)
+            if not await execute_script(environment, self.prefix_b64, diagnostics, "prefix",
+                                        self.prefix_timeout_sec):
+                raise RuntimeError("REWIND prefix returned a nonzero exit code")
+            (diagnostics / "rewind-prefix-ok").touch()
             if self.strict_anti_cheat_check:
-                await check_workspace(execute, self.prefix_timeout_sec)
-                (self.logs_dir / "rewind-workspace-clean").touch()
+                await check_workspace(environment, self.prefix_timeout_sec)
+                (diagnostics / "rewind-workspace-clean").touch()
         await super().install(environment)
 
     def build_cli_flags(self):
