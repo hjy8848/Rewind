@@ -110,12 +110,18 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.monotonic()
     try:
-        trajectories = asyncio.run(run_solver(task, endpoint, n=n,
-                                              harbor_env=settings.sandbox.harbor_env, hints=hints))
+        if service := os.environ.get("AES_APPTAINER_TASK_SERVICE"):
+            from autoenvscaling.sandbox.task_service import request_trial
+            report = request_trial(service, task.path, kind="solve", n=n, hints=hints)
+            if report.get("error"):
+                raise RuntimeError(report["error"])
+        else:
+            trajectories = asyncio.run(run_solver(task, endpoint, n=n,
+                                                  harbor_env=settings.sandbox.harbor_env, hints=hints))
+            report = build_report(task, list(trajectories), settings, time.monotonic() - started)
     except Exception as exc:  # noqa: BLE001  report it and let the proposer decide
         print(json.dumps({"error": f"{type(exc).__name__}: {str(exc)[:500]}"}))
         return 3
-    report = build_report(task, list(trajectories), settings, time.monotonic() - started)
 
     out = args.out or Path("logs") / "solver_model" / f"{task.task_id}-{int(time.time())}.json"
     out.parent.mkdir(parents=True, exist_ok=True)

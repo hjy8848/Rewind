@@ -17,7 +17,7 @@ from typing import Any
 
 @dataclass
 class SandboxSettings:
-    backend: str = "modal"          # "modal" or "docker"
+    backend: str = "modal"          # "modal", "docker", or "apptainer"
     harbor_env: str = "modal"       # Harbor environment type for validation/calibration runs
     proposer_image: str = "ghcr.io/msr-orchard/autoenvscaling-proposer:latest"
     proposer_cpu: int = 16          # Appendix, sandbox resources

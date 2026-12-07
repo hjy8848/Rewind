@@ -58,14 +58,15 @@ Runner = Callable[[Sequence[str], bytes | None, Mapping[str, str] | None, float 
 
 async def run_command(argv: Sequence[str], stdin: bytes | None = None,
                       env: Mapping[str, str] | None = None,
-                      timeout: float | None = None) -> CompletedCommand:
+                      timeout: float | None = None, *,
+                      inherit_env: bool = True) -> CompletedCommand:
     """Run a host command without a shell and capture its output."""
     proc = await asyncio.create_subprocess_exec(
         *argv,
         stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, **env} if env else None,
+        env=({**os.environ, **env} if env else None) if inherit_env else dict(env or {}),
     )
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(stdin), timeout=timeout)
@@ -73,6 +74,11 @@ async def run_command(argv: Sequence[str], stdin: bytes | None = None,
         proc.kill()
         stdout, stderr = await proc.communicate()
         return CompletedCommand(TIMEOUT_RETURNCODE, stdout or b"", stderr or b"", timed_out=True)
+    except asyncio.CancelledError:
+        if proc.returncode is None:
+            proc.kill()
+        await proc.communicate()
+        raise
     return CompletedCommand(proc.returncode if proc.returncode is not None else -1,
                             stdout or b"", stderr or b"")
 

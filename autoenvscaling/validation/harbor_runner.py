@@ -102,6 +102,7 @@ class AgentSpec:
     env: dict[str, str] = field(default_factory=dict)
     timeout_sec: float | None = None
     extra_allowed_hosts: tuple[str, ...] = ()
+    import_path: str | None = None
 
     @classmethod
     def reference(cls, timeout_sec: float = REFERENCE_TIMEOUT_SEC) -> "AgentSpec":
@@ -194,12 +195,14 @@ class HarborRunner:
 
     def __init__(self, jobs_root: Path, *, env_type: str = "modal", max_concurrent: int = 8,
                  max_retries: int = DEFAULT_MAX_RETRIES, quiet: bool = True,
+                 environment_import_path: str | None = None,
                  environment_kwargs: dict[str, Any] | None = None) -> None:
         self.jobs_root = Path(jobs_root)
         self.env_type = env_type
         self.max_concurrent = max(1, max_concurrent)
         self.max_retries = max_retries
         self.quiet = quiet
+        self.environment_import_path = environment_import_path
         self.environment_kwargs = dict(environment_kwargs or {})
 
     async def run(self, task_dir: Path, agent: AgentSpec, *, n_attempts: int = 1,
@@ -230,8 +233,11 @@ class HarborRunner:
         from harbor.models.job.config import JobConfig, RetryConfig
         from harbor.models.trial.config import AgentConfig, EnvironmentConfig, TaskConfig
 
-        agent_fields: dict[str, Any] = {"name": agent.name, "kwargs": dict(agent.kwargs),
+        agent_fields: dict[str, Any] = {"name": None if agent.import_path else agent.name,
+                                        "kwargs": dict(agent.kwargs),
                                         "env": dict(agent.env)}
+        if agent.import_path:
+            agent_fields["import_path"] = agent.import_path
         if agent.model_name:
             agent_fields["model_name"] = agent.model_name
         if agent.timeout_sec:
@@ -247,7 +253,9 @@ class HarborRunner:
             n_concurrent_trials=min(n_attempts, self.max_concurrent),
             quiet=self.quiet,
             retry=retry,
-            environment=EnvironmentConfig(type=EnvironmentType(self.env_type),
+            environment=EnvironmentConfig(type=(None if self.environment_import_path
+                                                 else EnvironmentType(self.env_type)),
+                                          import_path=self.environment_import_path,
                                           kwargs=self.environment_kwargs),
             agents=[AgentConfig(**agent_fields)],
             tasks=[TaskConfig(path=task_dir)],

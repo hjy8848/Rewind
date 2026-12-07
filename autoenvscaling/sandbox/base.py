@@ -2,7 +2,7 @@
 
 The proposer works in an isolated container with a workspace, child containers for building
 and testing environments, and restricted web access. Backends implement `SandboxBackend`:
-`modal` (default, via the Modal SDK) and `docker` (local development and tests).
+`modal` (default, via the Modal SDK), `docker`, and `apptainer`.
 
 Validation and calibration do not use this interface directly: they run Harbor trials, and
 Harbor has its own environment backends (``harbor run -e modal``).
@@ -75,4 +75,7 @@ def get_backend(name: str) -> SandboxBackend:
     if name == "docker":
         from autoenvscaling.sandbox.docker_backend import DockerBackend
         return DockerBackend()
-    raise ValueError(f"unknown sandbox backend {name!r} (expected 'modal' or 'docker')")
+    if name == "apptainer":
+        from autoenvscaling.sandbox.apptainer_backend import ApptainerBackend
+        return ApptainerBackend()
+    raise ValueError(f"unknown sandbox backend {name!r} (expected 'modal', 'docker', or 'apptainer')")

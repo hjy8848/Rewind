@@ -61,6 +61,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_BLOCKED_HOSTS = ("tbench.ai", "www.tbench.ai")
 # Credentials and settings the in-sandbox tools use, forwarded from the host when set.
 TOOL_ENV = ("SERPER_API_KEY", "AES_SOLVER_BASE_URL", "AES_SOLVER_MODEL", "AES_SOLVER_API_KEY",
+            "AES_SOLVER_REASONING",
             "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT",
             "AES_BLOCKED_URL_PATTERNS")
 STAGING_MARGIN_S = 900        # sandbox lifetime beyond the agent budget
@@ -306,6 +307,24 @@ class EpisodeRunner:
         errors: list[str] = []
         prompt = log = ""
         try:
+            if self.backend.name == "apptainer":
+                from autoenvscaling.sandbox.apptainer_backend import ApptainerSandbox
+                if not isinstance(sandbox, ApptainerSandbox) or impl.name != "pi":
+                    raise ValueError("the Apptainer proposer supports the Pi harness")
+                endpoint = await sandbox.model_endpoint(env["AES_PROPOSER_BASE_URL"],
+                                                        env.get("AES_PROPOSER_API_KEY"),
+                                                        trials_dir=out_dir / "child_trials",
+                                                        model=model, solver_env=env)
+                env = {**self.tool_env(), "AES_PROPOSER_BASE_URL": endpoint + "/v1",
+                       "AES_APPTAINER_TASK_SERVICE": endpoint,
+                       **{key: env[key] for key in impl.credential_env
+                          if key in env and key not in ("AES_PROPOSER_BASE_URL", "AES_PROPOSER_API_KEY")}}
+                if self.host_env.get("AES_SOLVER_BASE_URL") and self.host_env.get("AES_SOLVER_MODEL"):
+                    env["AES_SOLVER_BASE_URL"] = endpoint + "/solver/v1"
+                    env["AES_SOLVER_MODEL"] = self.host_env["AES_SOLVER_MODEL"]
+                launch = impl.prepare(model=model, prompt_file=prompt_file, run_dir=lay.run_dir,
+                                      workdir=lay.workspace, env=env)
+                exec_env = {**env, **launch.env}
             await self._stage(sandbox, assignment, workspace_dir, feedback, previous_task_dir)
             skills = await self._read_skills(sandbox)
             previous = (ws.safe_name(Path(previous_task_dir).name) if previous_task_dir
@@ -319,7 +338,17 @@ class EpisodeRunner:
             await sandbox.write_file(prompt_file, prompt.encode())
             for path, data in launch.files.items():
                 await sandbox.write_file(path, data)
-            status = await self._run_agent(sandbox, launch.command, exec_env, budget_s)
+            command = launch.command
+            if self.backend.name == "apptainer":
+                # Keep the same archived Pi events without accumulating all token deltas on tmpfs.
+                pi_events = r"""import sys
+for line in sys.stdin:
+    if not line.startswith('{"type":"message_update",'):
+        sys.stdout.write(line)
+"""
+                command = shlex.join(["bash", "-o", "pipefail", "-c",
+                                      f"{command} | python3 -u -c {shlex.quote(pi_events)}"])
+            status = await self._run_agent(sandbox, command, exec_env, budget_s)
             log = await self._read_text(sandbox, lay.run("agent.log"), errors)
             stderr = await self._read_text(sandbox, lay.run("agent.err"), errors)
             (out_dir / "agent.log").write_text(impl.compact_log(log))
@@ -399,7 +428,7 @@ class EpisodeRunner:
             except Exception as exc:  # noqa: BLE001  a missing skill is reported, not fatal
                 logger.warning("skill %s is not staged in the sandbox: %s", name, exc)
                 continue
-            skills.append((name, text.decode(errors="replace")))
+            skills.append((name, text.decode(errors="replace").replace("\r\n", "\n")))
         return skills
 
     async def _read_text(self, sandbox: Sandbox, path: str, errors: list[str]) -> str:

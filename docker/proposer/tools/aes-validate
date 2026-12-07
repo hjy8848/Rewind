@@ -160,6 +160,27 @@ def main(argv: list[str] | None = None) -> int:
         print(f"aes-validate: {task_dir} is not a complete Harbor task (missing {missing})",
               file=sys.stderr)
         return 2
+    if endpoint := os.environ.get("AES_APPTAINER_TASK_SERVICE"):
+        from autoenvscaling.sandbox.task_service import request_trial
+        try:
+            report = request_trial(endpoint, task_dir, only=args.only)
+        except Exception as exc:
+            print(f"aes-validate: offline trial request failed: {exc}", file=sys.stderr)
+            return 3
+        checks = report.get("checks", [])
+        logs = Path(os.environ.get("AES_LOGS_DIR") or "logs")
+        out = args.out or logs / "aes-validate" / f"{task_dir.name}-{int(time.time())}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, indent=2))
+        for check in checks:
+            print(f"{check['name']}: {check['detail']}")
+        print(f"report: {out}")
+        if (not checks or report.get("error")
+                or any(c["data"].get("reward") is None and c["name"].endswith("_solution")
+                       for c in checks)):
+            print(report.get("error", "no trial result"), file=sys.stderr)
+            return 3
+        return 0 if all(check["passed"] for check in checks) else 1
     reference_min = _float_env("AES_VALIDATION_REFERENCE_MIN_REWARD", 1.0)
     empty_max = _float_env("AES_VALIDATION_EMPTY_MAX_REWARD", 0.5)
     jobs_dir = args.jobs_dir or Path(tempfile.mkdtemp(prefix="aes-validate-"))

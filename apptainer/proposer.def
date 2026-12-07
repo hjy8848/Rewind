@@ -1,0 +1,47 @@
+Bootstrap: localimage
+From: {{ PYTHON_SIF }}
+
+%files
+    {{ NODE_ARCHIVE }} /opt/aes-node.tgz
+    pyproject.toml /opt/aes/src/pyproject.toml
+    README.md /opt/aes/src/README.md
+    autoenvscaling /opt/aes/src/autoenvscaling
+    rubrics /opt/aes/src/rubrics
+    skills/auto_env_scaling /opt/aes/skills/auto_env_scaling
+    skills/harbor_domains /opt/aes/skills/harbor_domains
+    docker/proposer/tools /opt/aes/tools
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root install -y --no-install-recommends \
+        ca-certificates curl git jq procps ripgrep tar util-linux coreutils xz-utils
+    node_version=22.19.0
+    echo "d36e56998220085782c0ca965f9d51b7726335aed2f5fc7321c6c0ad233aa96d  /opt/aes-node.tgz" | sha256sum -c -
+    tar --no-same-owner -xzf /opt/aes-node.tgz -C /opt
+    mv "/opt/node-v${node_version}-linux-x64" /opt/node
+    export PATH="/opt/node/bin:$PATH"
+    npm install -g --ignore-scripts @earendil-works/pi-coding-agent@0.80.6
+    python -m pip install /opt/aes/src
+    harbor_repo=https://github.com/harbor-framework/harbor
+    harbor_commit=f5e9d0b71ac4493a4f0620653e2913aee7fc0767
+    git init -q /tmp/harbor
+    git -C /tmp/harbor fetch -q --depth 1 "$harbor_repo" "$harbor_commit"
+    git -C /tmp/harbor checkout -q FETCH_HEAD -- skills/create-task LICENSE
+    mkdir -p /opt/aes/skills/create-task /workspace
+    cp -R /tmp/harbor/skills/create-task/. /opt/aes/skills/create-task/
+    cp /tmp/harbor/LICENSE /opt/aes/skills/create-task/LICENSE
+    printf 'repository: %s\ncommit: %s\npath: skills/create-task\n' "$harbor_repo" "$harbor_commit" \
+        > /opt/aes/skills/create-task/SOURCE
+    sed -i 's/\r$//' /opt/aes/tools/aes-validate /opt/aes/tools/solver_model \
+        /opt/aes/tools/web_search /opt/aes/tools/web_fetch \
+        /opt/aes/skills/auto_env_scaling/verifier_template.sh
+    chmod a+x /opt/aes/tools/aes-validate /opt/aes/tools/solver_model \
+        /opt/aes/tools/web_search /opt/aes/tools/web_fetch \
+        /opt/aes/skills/auto_env_scaling/verifier_template.sh
+    rm -rf /tmp/harbor /opt/aes-node.tgz /var/lib/apt/lists/*
+
+%environment
+    export PATH="/opt/aes/tools:/opt/node/bin:$PATH"
+    export PYTHONUNBUFFERED=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0
