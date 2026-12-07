@@ -1,0 +1,42 @@
+"""Adapt Harbor trials to a selected REWIND start state."""
+
+from dataclasses import replace
+from pathlib import Path
+
+from autoenvscaling.rewind.agents.prefix_pi import encode_script
+from autoenvscaling.rewind.schemas import ParsedTask
+from autoenvscaling.validation.harbor_runner import AgentSpec, HarborRunner, TrialRunner
+
+
+def split_scripts(task: ParsedTask, k: int) -> tuple[str, str]:
+    if not 0 < k < task.n_steps:
+        raise ValueError("a split must leave at least one step on each side")
+    return tuple(encode_script(task.preamble, "".join(step.script for step in steps))
+                 for steps in (task.steps[:k], task.steps[k:]))
+
+
+def offline_harbor(jobs: Path, concurrency: int) -> HarborRunner:
+    return HarborRunner(
+        jobs, env_type="singularity", max_retries=0, max_concurrent=concurrency,
+        environment_import_path="autoenvscaling.sandbox.offline_singularity:OfflineSingularity",
+        environment_kwargs={"singularity_no_mount": "home,tmp,bind-paths,cwd,hostfs"},
+    )
+
+
+class RewindRunner:
+    def __init__(self, runner: TrialRunner, *, offline=False, prefix_b64="", timeout=120,
+                 strict=False):
+        self.runner = runner
+        self.offline = offline
+        self.prefix = prefix_b64
+        self.timeout = timeout
+        self.strict = strict
+
+    async def run(self, task_dir: Path, agent: AgentSpec, **kwargs):
+        if self.offline or self.prefix:
+            variant = "PrefixPi" if self.offline else "NetworkPrefixPi"
+            agent = replace(agent, import_path=f"autoenvscaling.rewind.agents.prefix_pi:{variant}",
+                            kwargs={**agent.kwargs, "prefix_b64": self.prefix,
+                                    "prefix_timeout_sec": self.timeout,
+                                    "strict_anti_cheat_check": self.strict})
+        return await self.runner.run(task_dir, agent, **kwargs)
