@@ -1,0 +1,124 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  body {
+    background-color: #09090b;
+    color: #f4f4f5;
+    overflow: hidden;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle Linear-style scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Crisp Markdown typography for task instructions */
+.rewind-prose {
+  color: #d4d4d8;
+  font-size: 13.5px;
+  line-height: 1.68;
+}
+.rewind-prose h1 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #fafafa;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.rewind-prose h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #f4f4f5;
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+}
+.rewind-prose h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #e4e4e7;
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
+}
+.rewind-prose p {
+  margin-bottom: 0.75rem;
+}
+.rewind-prose ul, .rewind-prose ol {
+  margin-bottom: 0.75rem;
+  padding-left: 1.25rem;
+}
+.rewind-prose ul {
+  list-style-type: disc;
+}
+.rewind-prose ol {
+  list-style-type: decimal;
+}
+.rewind-prose li {
+  margin-bottom: 0.35rem;
+}
+.rewind-prose code {
+  font-size: 0.82em;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.1rem 0.35rem;
+  border-radius: 5px;
+  color: #e4e4e7;
+}
+.rewind-prose pre {
+  background: #0d0e12;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  margin-bottom: 0.9rem;
+}
+.rewind-prose pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+}
+.rewind-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 1rem;
+  font-size: 12.5px;
+}
+.rewind-prose th, .rewind-prose td {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+.rewind-prose th {
+  background: rgba(255, 255, 255, 0.04);
+  color: #fafafa;
+  font-weight: 500;
+}

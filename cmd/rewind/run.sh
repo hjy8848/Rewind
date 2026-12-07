@@ -17,8 +17,12 @@ case "${1:-}" in
   freeze-holdout|prepare)
     exec "${PYTHON:-python3}" -m autoenvscaling.rewind.training.prepare "$@"
     ;;
+  viewer)
+    shift
+    exec "${PYTHON:-python3}" -m autoenvscaling.rewind.viewer "$@"
+    ;;
   *)
-    printf 'Usage: bash cmd/rewind/run.sh {week1|freeze-holdout|prepare|train|sft} [options]\n' >&2
+    printf 'Usage: bash cmd/rewind/run.sh {week1|freeze-holdout|prepare|train|sft|viewer} [options]\n' >&2
     exit 2
     ;;
 esac

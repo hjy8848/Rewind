@@ -7,3 +7,5 @@ outputs/
 .pytest_cache/
 .ruff_cache/
 .DS_Store
+viewer/node_modules/
+autoenvscaling/rewind/viewer/static/
