@@ -55,3 +55,15 @@ class BoundedRunner:
     async def run(self, task_dir, agent, **kwargs):
         async with self.gate:
             return await self.runner.run(task_dir, agent, **kwargs)
+
+
+class DockerPublicNetworkRunner:
+    """Force public_network=True for Harbor Docker, which rejects no-network/allowlist."""
+
+    def __init__(self, runner: TrialRunner):
+        self.runner = runner
+
+    async def run(self, task_dir, agent, **kwargs):
+        kwargs["public_network"] = True
+        kwargs["allowed_hosts"] = ()
+        return await self.runner.run(task_dir, agent, **kwargs)

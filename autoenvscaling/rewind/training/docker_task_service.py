@@ -24,7 +24,7 @@ from aiohttp import web
 from autoenvscaling.calibration.solver import SolverEndpoint, run_solver
 from autoenvscaling.config import Settings
 from autoenvscaling.proposer.solver_tool import build_report
-from autoenvscaling.rewind.runner import RewindRunner
+from autoenvscaling.rewind.runner import DockerPublicNetworkRunner, RewindRunner
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.validation.admission import EMPTY, REFERENCE, validate
 from autoenvscaling.validation.harbor_runner import HarborRunner, TrialRunner
@@ -100,7 +100,9 @@ class DockerTaskService:
     def _make_runner(self, jobs_dir: Path) -> TrialRunner:
         if self._runner_factory is not None:
             return self._runner_factory(jobs_dir)
-        base = HarborRunner(jobs_dir, env_type="docker", max_concurrent=2)
+        base: TrialRunner = DockerPublicNetworkRunner(
+            HarborRunner(jobs_dir, env_type="docker", max_concurrent=2)
+        )
         if self._offline_pi:
             return RewindRunner(base, offline=True)
         return base

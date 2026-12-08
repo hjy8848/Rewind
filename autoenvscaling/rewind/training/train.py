@@ -17,7 +17,7 @@ from autoenvscaling.rewind.evaluation.heldout_runner import (
 )
 from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind.oracle.validator import split_records_path
-from autoenvscaling.rewind.runner import BoundedRunner, offline_harbor
+from autoenvscaling.rewind.runner import BoundedRunner, DockerPublicNetworkRunner, offline_harbor
 from autoenvscaling.rewind.runtime import (
     append_jsonl,
     load_jsonl_rows,
@@ -335,9 +335,13 @@ async def run(args, config):
         allow_commit_change=getattr(args, "allow_commit_change", False),
     )
     concurrency = config.get("concurrency", {}).get("trials", 8)
-    backend = (offline_harbor(args.out / "jobs", 1) if offline else HarborRunner(
-        args.out / "jobs", env_type=settings.sandbox.harbor_env, max_concurrent=1,
-    ))
+    backend = (
+        offline_harbor(args.out / "jobs", 1)
+        if offline
+        else DockerPublicNetworkRunner(
+            HarborRunner(args.out / "jobs", env_type=settings.sandbox.harbor_env, max_concurrent=1)
+        )
+    )
     runner = BoundedRunner(backend, concurrency)
     if args.collect_sft:
         teacher = configure_solver(SolverEndpoint.from_env(), neutral=neutral)
