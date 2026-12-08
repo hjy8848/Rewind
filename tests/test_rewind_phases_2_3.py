@@ -283,3 +283,62 @@ async def test_verify_metadata_allow_commit_change(tmp_path, monkeypatch):
         await train._verify_and_write_metadata(
             tmp_path, allow_commit_change=True, **{**kwargs, "config": {"seed": 1}},
         )
+
+
+def test_streamlined_proposer_config_env_prompt_and_rollout_summary(tmp_path):
+    from autoenvscaling.rewind.training.generation import (
+        ProposerStreamlineConfig,
+        filtered_proposer_env,
+        summarize_workspace_rollouts,
+    )
+    from autoenvscaling.rewind.training.prompt_builder import shared_proposer_prompt
+
+    cfg = ProposerStreamlineConfig.from_dict({
+        "timeout_s": 2700,
+        "max_revisions": 1,
+        "max_turns": 40,
+        "disable_solver_tool": True,
+        "disable_web_tools": True,
+        "summarize_rollouts": True,
+        "summary_tail_turns": 3,
+        "allowed_base_images": ["rewind-py312-base:latest"],
+    })
+    assert cfg.timeout_s == 2700 and cfg.max_revisions == 1
+
+    env = filtered_proposer_env({
+        "AES_PROPOSER_BASE_URL": "http://proposer.test/v1",
+        "AES_PROPOSER_API_KEY": "sk-prop",
+        "AES_SOLVER_BASE_URL": "http://solver.test/v1",
+        "AES_SOLVER_MODEL": "qwen-9b",
+        "SERPER_API_KEY": "serper-secret",
+    }, cfg)
+    assert "AES_PROPOSER_BASE_URL" in env and "AES_PROPOSER_API_KEY" in env
+    assert "AES_SOLVER_BASE_URL" not in env and "AES_SOLVER_MODEL" not in env
+    assert "SERPER_API_KEY" not in env
+
+    prompt = shared_proposer_prompt(
+        "Base skill.", max_turns=cfg.max_turns, allowed_base_images=cfg.allowed_base_images,
+    )
+    assert "40 agent turns" in prompt and "rewind-py312-base:latest" in prompt
+
+    rollout_file = tmp_path / "past_rollouts" / "failed" / "t1" / "r1.json"
+    rollout_file.parent.mkdir(parents=True)
+    rollout_file.write_text(json.dumps({
+        "task_id": "t1",
+        "trajectory_id": "r1",
+        "model": "qwen-9b",
+        "outcome": "failed",
+        "reward": 0.25,
+        "tests_passed": 1,
+        "tests_total": 4,
+        "verifier_output": "x" * 3000,
+        "turns": [{"role": "assistant", "content": f"step {i} " + ("a" * 800)} for i in range(10)],
+    }), encoding="utf-8")
+    assert summarize_workspace_rollouts(tmp_path, tail_turns=3, max_chars=200) == 1
+    summarized = json.loads(rollout_file.read_text(encoding="utf-8"))
+    assert summarized["summarized"] is True
+    assert summarized["total_turns"] == 10
+    assert len(summarized["last_turns"]) == 3
+    assert summarized["last_turns"][-1]["content"].startswith("step 9 ")
+    assert summarized["last_turns"][-1]["content"].endswith("... [truncated]")
+    assert len(summarized["verifier_output"]) < 2100

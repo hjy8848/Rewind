@@ -21,7 +21,11 @@ from autoenvscaling.rewind.runtime import (
 )
 from autoenvscaling.rewind.schemas import CalibrationResult, ParsedTask, StaircaseState
 from autoenvscaling.rewind.training.b2_sft_collector import collect_sft
-from autoenvscaling.rewind.training.generation import generation_factory, restore_generated
+from autoenvscaling.rewind.training.generation import (
+    ProposerStreamlineConfig,
+    generation_factory,
+    restore_generated,
+)
 from autoenvscaling.rewind.training.prompt_builder import (
     configure_solver,
     load_chat,
@@ -232,9 +236,12 @@ async def _calibrate_initial_pool(
 
 async def run(args, config):
     mode = config["calibrator"]["mode"]
+    proposer_cfg = ProposerStreamlineConfig.from_dict(config.get("proposer"))
     settings = Settings(work_dir=args.out)
     settings.sandbox.backend = config["sandbox"]["backend"]
     settings.sandbox.harbor_env = config["sandbox"]["harbor_env"]
+    settings.sandbox.proposer_timeout_s = proposer_cfg.timeout_s
+    settings.calibration.max_revisions = proposer_cfg.max_revisions
     offline = settings.sandbox.harbor_env == "singularity"
     if offline:
         require_loopback_network("Singularity training must run inside the isolated Harbor worker")
@@ -245,7 +252,11 @@ async def run(args, config):
     neutral = config.get("harness", {}).get("use_neutral_prompt", False)
     tools = json.loads(args.solver_tools.read_text(encoding="utf-8"))
     chat = load_chat(args.solver_prompt, tools, neutral=neutral)
-    proposer = shared_proposer_prompt(args.proposer_prompt.read_text(encoding="utf-8"))
+    proposer = shared_proposer_prompt(
+        args.proposer_prompt.read_text(encoding="utf-8"),
+        max_turns=proposer_cfg.max_turns,
+        allowed_base_images=proposer_cfg.allowed_base_images,
+    )
     budget = config["budget"].get("gpu_hours_total")
     if budget is None or budget <= 0:
         raise ValueError("configure a positive budget.gpu_hours_total")
@@ -306,7 +317,8 @@ async def run(args, config):
     if proposer_model:
         loop.pipeline_factory = generation_factory(settings=settings, bridge=bridge, runner=runner,
                                                    out=args.out, neutral=neutral, base_turns=base_turns,
-                                                   held_out=held_out, concurrency=concurrency)
+                                                   held_out=held_out, concurrency=concurrency,
+                                                   proposer_cfg=proposer_cfg)
     await _calibrate_initial_pool(
         tasks, results_path=args.out / "calibration.jsonl", endpoint=endpoint, settings=settings,
         mode=mode, runner=runner, ledger=ledger, offline=offline, base_turns=base_turns,

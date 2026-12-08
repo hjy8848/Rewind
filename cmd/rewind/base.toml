@@ -20,6 +20,17 @@ use_neutral_prompt = false
 [oracle]
 max_steps = 10
 
+[proposer]
+# Shared streamlined authoring settings applied identically to B1 and REWIND.
+timeout_s = 2700              # 45 min cap per episode (down from 2h)
+max_revisions = 1             # Keep 1 revision so B1 retains difficulty feedback
+max_turns = 40                # Turn budget guidance in shared proposer prompt
+disable_solver_tool = true    # Avoid duplicate in-sandbox 9B calibration
+disable_web_tools = true      # No web search in controlled/offline sandboxes
+summarize_rollouts = true     # Pass structured failure summaries instead of full trajectories
+summary_tail_turns = 4
+# allowed_base_images = ["rewind-py312-base:latest"]
+
 [staircase]
 mastered_anchor_weight = 0.15
 

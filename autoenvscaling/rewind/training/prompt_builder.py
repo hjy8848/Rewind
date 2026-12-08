@@ -1,5 +1,6 @@
 """Shared prompts and the B3 text-only intervention."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -21,8 +22,25 @@ def configure_solver(endpoint: SolverEndpoint, *, neutral: bool) -> SolverEndpoi
     return replace(endpoint, agent_kwargs={**endpoint.agent_kwargs, "neutral_prompt": NEUTRAL_PROMPT})
 
 
-def shared_proposer_prompt(text: str) -> str:
-    return f"{text.rstrip()}\n\n{ORACLE_MILESTONES}\n"
+def shared_proposer_prompt(
+    text: str,
+    *,
+    max_turns: int | None = None,
+    allowed_base_images: Sequence[str] = (),
+) -> str:
+    sections = [text.rstrip(), ORACLE_MILESTONES]
+    if max_turns is not None and max_turns > 0:
+        sections.append(
+            f"Keep authoring focused and finish within {max_turns} agent turns: build, "
+            "self-verify the reference and empty solutions, and submit promptly."
+        )
+    if allowed_base_images:
+        images = ", ".join(allowed_base_images)
+        sections.append(
+            f"Use only one of these prebuilt base images in environment/Dockerfile ({images}) "
+            "and only COPY task files/lightweight setup instead of slow package installations."
+        )
+    return "\n\n".join(sections) + "\n"
 
 
 def load_chat(system_prompt: Path, tools: list[dict], *, neutral: bool) -> ChatFormat:
