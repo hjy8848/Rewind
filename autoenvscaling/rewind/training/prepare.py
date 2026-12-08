@@ -19,12 +19,14 @@ def main():
     prepare.add_argument("--validated", required=True, type=Path)
     prepare.add_argument("--holdout", required=True, type=Path)
     prepare.add_argument("--out", required=True, type=Path)
+    prepare.add_argument("--week1-model",
+                         help="solver model ID in the LiteCoder Week 1 sweep.jsonl passed to --validated")
     args = parser.parse_args()
     if args.command == "freeze-holdout":
         names = freeze_holdout(args.scan, args.out, size=args.size, seed=args.seed)
         print(f"Frozen held-out tasks: {len(names)}")
     else:
-        export_prepared(args.validated, args.holdout, args.out)
+        export_prepared(args.validated, args.holdout, args.out, week1_model=args.week1_model)
     return 0
 
 

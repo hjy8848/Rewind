@@ -25,7 +25,11 @@ from autoenvscaling.rewind.training.generation import (
 )
 from autoenvscaling.rewind.training.rollout_fn import RewindPool, RolloutBridge
 from autoenvscaling.rewind.training.staircase_pool import StaircaseConfig, StaircaseTaskPool
-from autoenvscaling.rewind.training.train import overlay, prepared_tasks
+from autoenvscaling.rewind.training.train import (
+    install_week1_parent_feedback,
+    overlay,
+    prepared_tasks,
+)
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.trajectories.schema import ProposerTrajectory
 from autoenvscaling.validation.harbor_runner import HarborRunner
@@ -152,6 +156,7 @@ async def run_pilot(args) -> dict:
     pool.held_out = set(held_out)
     for parsed in tasks:
         pool.admit(HarborTask(Path(parsed.task_dir)), source="seed", copy=False)
+    has_week1_parents = install_week1_parent_feedback(args.prepared_tasks, pool)
 
     gpus = int(config.get("gpus") or args.gpus)
     budget_hours = float(config.get("budget", {}).get("gpu_hours_total") or 100.0)
@@ -200,13 +205,15 @@ async def run_pilot(args) -> dict:
     pipeline = factory(proposer, solver)
     assignments = plan_assignments(
         pool, [], args.episodes, round_id="pilot-000001", rng=Random(args.seed),
-        solver_feedback=False,
+        solver_feedback=has_week1_parents,
     )
     result = await pipeline.run_round(assignments, episodes_per_assignment=1, round_id="pilot-000001", step=0)
     summary = summarize_pilot_trajectories(
         result.trajectories,
         timeout_s=proposer_cfg.timeout_s,
         ledger=ledger,
+        solver_tool_stats=[t.usage["solver_tool"] for t in result.trajectories
+                           if "solver_tool" in t.usage],
     )
     summary["config"] = args.config.stem
     summary["disable_solver_tool"] = proposer_cfg.disable_solver_tool

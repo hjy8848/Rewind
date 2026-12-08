@@ -46,6 +46,7 @@ from autoenvscaling.tasks import HarborTask
 from autoenvscaling.training.miles.bridge import MilesBridgeTrainer
 from autoenvscaling.training.miles.launcher import latest_checkpoint
 from autoenvscaling.trajectories.export import write_jsonl_atomic
+from autoenvscaling.trajectories.schema import SolverTrajectory, Turn
 from autoenvscaling.validation.harbor_runner import HarborRunner
 
 CONDITIONS = {"exp_b1_filter": "b1", "exp_b2_sft_rl": "b2", "exp_b3_text_hint": "b3",
@@ -64,7 +65,7 @@ def _read_prepared_rows(path: Path) -> list[ParsedTask]:
     tasks = []
     for line in path.read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
-        if row.get("kind") == "rewind-training-manifest":
+        if row.get("kind") in ("rewind-training-manifest", "rewind-week1-parent"):
             continue
         if "id" in row:
             if not row["id"].endswith("/validated") or row["value"] is None:
@@ -79,12 +80,31 @@ def _read_prepared_rows(path: Path) -> list[ParsedTask]:
     return tasks
 
 
-def export_prepared(source: Path, holdout: Path, output: Path) -> None:
+def export_prepared(source: Path, holdout: Path, output: Path, *, week1_model: str | None = None) -> None:
     reserved, digest = load_holdout(holdout)
     rows = [task.model_dump() for task in _read_prepared_rows(source) if task.task_id not in reserved]
+    parents = []
+    if week1_model is not None:
+        scans = {row["id"]: row["value"] for row in load_jsonl_rows(source, allow_truncated_tail=True)}
+        selected = {}
+        for key, task in scans.items():
+            if not key.endswith("/validated") or not task or task["task_id"] in reserved:
+                continue
+            baseline = scans.get(f"{key.removesuffix('/validated')}/{week1_model}/0")
+            if baseline and baseline["task_id"] == task["task_id"] and baseline.get("trials"):
+                selected[task["task_id"]] = baseline
+        rows = [row for row in rows if row["task_id"] in selected]
+        parents = [
+            {"kind": "rewind-week1-parent", "source": "LiteCoder", "model": week1_model,
+             "task_id": row["task_id"], "p0": selected[row["task_id"]]["mean"],
+             "trials": selected[row["task_id"]]["trials"]}
+            for row in rows
+        ]
     if not rows:
         raise ValueError("no validated training tasks remain after excluding the holdout")
-    write_jsonl_atomic(output, [{"kind": "rewind-training-manifest", "holdout_sha256": digest}, *rows])
+    write_jsonl_atomic(output, [
+        {"kind": "rewind-training-manifest", "holdout_sha256": digest}, *rows, *parents,
+    ])
 
 
 def prepared_tasks(path: Path, holdout: Path) -> list[ParsedTask]:
@@ -98,6 +118,27 @@ def prepared_tasks(path: Path, holdout: Path) -> list[ParsedTask]:
     if header != {"kind": "rewind-training-manifest", "holdout_sha256": digest}:
         raise ValueError("prepare the training manifest against this frozen holdout before training")
     return tasks
+
+
+def install_week1_parent_feedback(path: Path, pool: RewindPool) -> bool:
+    """Seed the proposer with archived diagnostics without changing formal calibration."""
+    parents = {row["task_id"]: row for row in load_jsonl_rows(path)
+               if row.get("kind") == "rewind-week1-parent"}
+    for entry in pool.entries.values():
+        task = pool.task(entry)
+        parent = parents.get(task.task_id)
+        if parent is None or pool.latest_rollouts(entry.task_id, limit=1):
+            continue
+        if entry.calibration is None:
+            entry.calibration = {"mean": parent["p0"]}
+        trials = [
+            SolverTrajectory(**{
+                **trial, "task_id": entry.task_id, "turns": [Turn(**t) for t in trial["turns"]],
+            })
+            for trial in parent["trials"]
+        ]
+        pool.record_rollouts(entry.task_id, trials, step=0, count_exposure=False)
+    return bool(parents)
 
 
 class BudgetedLoop(SelfPlayLoop):
@@ -222,6 +263,7 @@ async def _calibrate_initial_pool(
                 ledger=ledger, offline=offline, strict=True, base_max_turns=base_turns,
                 split_records=split_records_path(task, settings) if mode == "rewind" else None,
                 captured_trajectories=captured,
+                policy_version=bridge.policy_version(),
             )
             async with write_lock:
                 append_jsonl(results_path, result.to_json(), fsync=True)
@@ -327,6 +369,7 @@ async def run(args, config):
                            mode=mode, settings=settings, runner=runner, ledger=ledger,
                            rng=Random(config["seed"] + loop.state.solver_steps),
                            step=lambda: loop.state.solver_steps + 1, journal=state_path,
+                           policy_version=lambda: loop.state.solver_steps,
                            base_max_turns=base_turns, binary=config.get("reward_mode") == "binary",
                            neutral=neutral, condition=condition)
     for row in load_jsonl_rows(state_path, allow_truncated_tail=True):
@@ -342,6 +385,7 @@ async def run(args, config):
         mode=mode, runner=runner, ledger=ledger, offline=offline, base_turns=base_turns,
         concurrency=concurrency, pool=pool, bridge=bridge, trainer=trainer,
     )
+    install_week1_parent_feedback(args.prepared_tasks, pool)
     pool.save()
     loop.rollout_fn = bridge.rollout_fn
     loop.review_fn = bridge.review_fn

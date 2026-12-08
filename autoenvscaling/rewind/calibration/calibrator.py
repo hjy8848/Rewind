@@ -67,6 +67,7 @@ class AccountedRunner:
         self.runner, self.ledger = runner, ledger
         self.phase = phase
         self.rollouts = 0
+        self.api_cost_usd = 0.0
 
     async def run(self, task_dir, agent, *, n_attempts=1, **kwargs):
         with self.ledger.measure(self.phase):
@@ -94,6 +95,7 @@ class AccountedRunner:
                     ))
                     completion_tokens += usage.get("output") or 0
                     cost += (usage.get("cost") or {}).get("total") or 0.0
+        self.api_cost_usd += cost
         self.ledger.record(BudgetEvent(
             timestamp=time(), exp_name=self.ledger.exp_name, phase=self.phase, rollouts=n_attempts,
             api_prompt_tokens=prompt_tokens, api_completion_tokens=completion_tokens,
@@ -136,6 +138,7 @@ async def calibrate(
     split_records: Path | None = None,
     split_validator: Callable[[int], Awaitable[tuple[bool, float | None]]] | None = None,
     captured_trajectories: list[SolverTrajectory] | None = None,
+    policy_version: int | None = None,
 ) -> CalibrationResult:
     counted = AccountedRunner(runner, ledger)
     original = await calibrate_at_zero(task, solver, settings, mode=mode,
@@ -146,7 +149,9 @@ async def calibrate(
     def result(k=None, reason=None):
         return CalibrationResult(task_id=parsed.task_id, mode=mode, admitted=k is not None,
                                  k_star=k, p0_mean=original.mean, probes=probes,
-                                 total_cal_rollouts=counted.rollouts, reject_reason=reason)
+                                 total_cal_rollouts=counted.rollouts, reject_reason=reason,
+                                 policy_version=policy_version, would_b1_admit=original.passed,
+                                 api_cost_usd=counted.api_cost_usd)
 
     rules = settings.calibration
     if original.passed:

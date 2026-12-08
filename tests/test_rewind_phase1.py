@@ -38,7 +38,9 @@ async def test_split_uses_two_execs_and_keeps_prefix_output_on_host(tmp_path):
     class Environment:
         async def exec(self, **kwargs):
             calls.append(kwargs)
-            return SimpleNamespace(return_code=0, stdout="oracle stdout", stderr="")
+            stdout = ('{"tests": {}, "deps": {}}' if kwargs["command"].startswith("python3")
+                      else "oracle stdout")
+            return SimpleNamespace(return_code=0, stdout=stdout, stderr="")
 
     prefix = base64.b64encode(b"mkdir data").decode()
     suffix = base64.b64encode(b"touch data/output").decode()
@@ -564,7 +566,7 @@ async def test_calibration_group_reuse_for_b1_and_rewind_and_lazy_training_advan
     b1_bridge.add_task(
         b1_entry.task_id, b1_parsed,
         CalibrationResult(task_id=b1_parsed.task_id, mode="filter_only", admitted=True,
-                          k_star=0, p0_mean=0.5, probes=[], total_cal_rollouts=8),
+                          k_star=0, p0_mean=0.5, probes=[], total_cal_rollouts=8, policy_version=1),
         initial_group=b1_cal_group,
     )
     draw_calls = 0
@@ -608,7 +610,7 @@ async def test_calibration_group_reuse_for_b1_and_rewind_and_lazy_training_advan
     rw_bridge.add_task(
         rw_entry.task_id, rw_parsed,
         CalibrationResult(task_id=rw_parsed.task_id, mode="rewind", admitted=True,
-                          k_star=2, p0_mean=0.0, probes=[], total_cal_rollouts=8),
+                          k_star=2, p0_mean=0.0, probes=[], total_cal_rollouts=8, policy_version=0),
         initial_group=rw_cal_group,
     )
     first_rw = await rw_bridge.rollout_fn(rw_entry, task, 8, solver)
@@ -627,3 +629,18 @@ async def test_calibration_group_reuse_for_b1_and_rewind_and_lazy_training_advan
     assert lazy_validated == [3, 4]
     assert rw_pool.staircase[rw_entry.task_id].k_star == 4
     assert rw_parsed.startable_k == [0, 2, 4] and rw_parsed.checked_k == [0, 2, 3, 4]
+
+    # A two-step-old cache must fall through to normal sampling in both arms.
+    for bridge, entry, parsed, group in (
+        (b1_bridge, b1_entry, b1_parsed, b1_cal_group),
+        (rw_bridge, rw_entry, rw_parsed, rw_cal_group),
+    ):
+        first = json.loads(bridge.journal.read_text().splitlines()[0])
+        assert first["reused_calibration"] is True
+        assert first["calibration_version_delta"] == (0 if bridge.mode == "filter_only" else 1)
+        bridge.policy_version = lambda: 3
+        bridge.cached_first_groups[entry.task_id] = (1, group)
+        attempts = await bridge.rollout_fn(entry, task, 2, solver)
+        assert [trial.trajectory_id for trial in attempts] == ["low-0", "low-1"]
+        row = json.loads(bridge.journal.read_text().splitlines()[-1])
+        assert row["reused_calibration"] is False and row["calibration_version_delta"] == 2

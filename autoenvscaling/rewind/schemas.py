@@ -90,7 +90,9 @@ class ParsedTask(JsonRecord):
     def baseline_score(self, k: int) -> float:
         if k == 0:
             return self.empty_sol_score
-        return self.prefix_empty_scores.get(k, 0.0)
+        if k not in self.prefix_empty_scores:
+            raise ValueError(f"Baseline for task {self.task_id} at k={k} has not been measured")
+        return self.prefix_empty_scores[k]
 
     @model_validator(mode="after")
     def validate_steps(self) -> ParsedTask:
@@ -129,6 +131,9 @@ class CalibrationResult(JsonRecord):
     probes: list[CalibrationProbe]
     total_cal_rollouts: NonNegativeInt
     reject_reason: str | None = None
+    policy_version: NonNegativeInt | None = None
+    would_b1_admit: bool | None = None
+    api_cost_usd: NonNegativeFloat = 0.0
 
     @model_validator(mode="after")
     def validate_admission(self) -> CalibrationResult:
@@ -178,6 +183,7 @@ class BudgetEvent(JsonRecord):
     exp_name: Annotated[str, Field(min_length=1)]
     phase: BudgetPhase
     gpu_seconds: NonNegativeFloat = 0.0
+    solver_tool_gpu_seconds: NonNegativeFloat = 0.0
     rollouts: NonNegativeInt = 0
     api_prompt_tokens: NonNegativeInt = 0
     api_completion_tokens: NonNegativeInt = 0

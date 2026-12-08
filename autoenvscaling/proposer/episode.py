@@ -277,6 +277,9 @@ class EpisodeRunner:
             "AES_CALIBRATION_INITIAL_ROLLOUTS": str(s.calibration.initial_rollouts),
         }
 
+    def prompt_options(self):
+        return {}
+
     async def run(self, assignment: Assignment, *, harness: str | Harness, model: str,
                   workspace_dir: Path, out_dir: Path, feedback: str | None = None,
                   revision: int = 0, previous_task_dir: Path | None = None) -> ProposerTrajectory:
@@ -333,7 +336,7 @@ class EpisodeRunner:
                 assignment, skills=skills, settings=self.settings, feedback=feedback,
                 revision=revision, previous_task=previous if feedback else None,
                 web_tools=bool(exec_env.get("SERPER_API_KEY")),
-                solver_tool=bool(exec_env.get("AES_SOLVER_BASE_URL")))
+                solver_tool=bool(exec_env.get("AES_SOLVER_BASE_URL")), **self.prompt_options())
             (out_dir / "prompt.md").write_text(prompt)
             await sandbox.write_file(prompt_file, prompt.encode())
             for path, data in launch.files.items():

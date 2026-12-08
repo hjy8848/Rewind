@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ from autoenvscaling.proposer import workspace as ws
 from autoenvscaling.proposer.episode import EpisodeRunner
 from autoenvscaling.results import CalibrationReport, CheckResult, ValidationReport
 from autoenvscaling.rewind.calibration.calibrator import calibrate
+from autoenvscaling.rewind.oracle.step_parser import parse_steps
 from autoenvscaling.rewind.oracle.validator import split_records_path, validate_task
 from autoenvscaling.rewind.runtime import (
     append_jsonl,
@@ -28,11 +30,13 @@ from autoenvscaling.rewind.runtime import (
     prepare_singularity_task,
 )
 from autoenvscaling.rewind.schemas import BudgetEvent, progress_score
+from autoenvscaling.rewind.training import solver_tool_guard
 from autoenvscaling.rewind.training.prompt_builder import configure_solver, shared_proposer_prompt
 from autoenvscaling.rewind.training.solver_tool_guard import (
     ENV_LOG_PATH,
     ENV_MAX_CALLS,
     ENV_MAX_N,
+    USAGE_LOG,
     record_solver_tool_budget,
 )
 from autoenvscaling.trajectories.schema import ProposerTrajectory
@@ -108,19 +112,14 @@ class ProposerStreamlineConfig:
 def filtered_proposer_env(
     host_env: Mapping[str, str] | None,
     cfg: ProposerStreamlineConfig,
-    *,
-    solver_tool_log: Path | None = None,
 ) -> dict[str, str]:
     """Strip disabled in-sandbox tool credentials and configure guarded solver_model caps."""
     env = dict(os.environ if host_env is None else host_env)
+    for name in (ENV_MAX_CALLS, ENV_MAX_N, ENV_LOG_PATH):
+        env.pop(name, None)
     if cfg.disable_solver_tool:
         for name in _SOLVER_TOOL_ENV:
             env.pop(name, None)
-    else:
-        env[ENV_MAX_CALLS] = str(cfg.solver_tool_max_calls)
-        env[ENV_MAX_N] = str(cfg.solver_tool_max_n)
-        if solver_tool_log is not None:
-            env[ENV_LOG_PATH] = str(solver_tool_log)
     if cfg.disable_web_tools:
         for name in _WEB_TOOL_ENV:
             env.pop(name, None)
@@ -193,14 +192,36 @@ class SharedEpisodeRunner(EpisodeRunner):
         settings,
         *,
         proposer_cfg: ProposerStreamlineConfig | None = None,
-        solver_tool_log: Path | None = None,
+        rewind_admission: bool = False,
         **kwargs,
     ):
         self.proposer_cfg = proposer_cfg or ProposerStreamlineConfig()
-        kwargs["host_env"] = filtered_proposer_env(
-            kwargs.get("host_env"), self.proposer_cfg, solver_tool_log=solver_tool_log,
-        )
+        self.rewind_admission = rewind_admission
+        kwargs["host_env"] = filtered_proposer_env(kwargs.get("host_env"), self.proposer_cfg)
         super().__init__(settings, **kwargs)
+
+    def tool_env(self):
+        env = super().tool_env()
+        if not self.proposer_cfg.disable_solver_tool:
+            env.update({
+                ENV_MAX_CALLS: str(self.proposer_cfg.solver_tool_max_calls),
+                ENV_MAX_N: str(self.proposer_cfg.solver_tool_max_n),
+                ENV_LOG_PATH: self.layout.ws(ws.LOGS, "solver_model", USAGE_LOG),
+            })
+        return env
+
+    async def _stage(self, sandbox, *args, **kwargs):
+        await super()._stage(sandbox, *args, **kwargs)
+        if not self.proposer_cfg.disable_solver_tool:
+            # Use the current guard even when the proposer image predates REWIND.
+            executable = self.layout.ws(ws.TOOLS, "solver_model")
+            source = Path(solver_tool_guard.__file__).read_text(encoding="utf-8")
+            await sandbox.write_file(executable, source.encode())
+            await sandbox.write_file(self.tool_env()[ENV_LOG_PATH], b"")
+            await self._control(sandbox, f"chmod a+x {shlex.quote(executable)}", "guard solver_model")
+
+    def prompt_options(self):
+        return {"rewind_admission": self.rewind_admission}
 
     async def _read_skills(self, sandbox):
         skills = dict(await super()._read_skills(sandbox))
@@ -215,9 +236,19 @@ class SharedEpisodeRunner(EpisodeRunner):
 class RewindGenerationPipeline(GenerationPipeline):
     """GenerationPipeline subclass that honors ``persist_state=False`` without touching upstream."""
 
-    def __init__(self, *args, persist_state: bool = False, **kwargs):
+    def __init__(self, *args, persist_state: bool = False, record_generated=None, **kwargs):
         self.persist_state = persist_state
+        self.record_generated = record_generated
         super().__init__(*args, **kwargs)
+
+    async def score(self, traj):
+        validation = None
+        try:
+            validation, calibration = await super().score(traj)
+            return validation, calibration
+        finally:
+            if self.record_generated is not None and traj.task_dir:
+                self.record_generated(traj, validation)
 
     async def run_chain(self, assignment, *, sample, round_dir, workspace_dir, sink):
         if self.persist_state:
@@ -290,13 +321,48 @@ def generation_factory(
         endpoint = configure_solver(endpoint, neutral=neutral)
         reviewer = reviewer_spec(settings, proposer)
         staged = {}
+        calibration_results = {}
+
+        def record_generated(traj, validation):
+            path = Path(traj.task_dir)
+            _, parsed = staged.pop(path, (None, None))
+            result = calibration_results.pop(path, None)
+            source = path / "solution" / "solve.sh"
+            oracle_steps = parsed.n_steps if parsed is not None else None
+            if oracle_steps is None and source.is_file():
+                try:
+                    _, steps = parse_steps(source.read_text(encoding="utf-8"))
+                    oracle_steps = len(steps)
+                except (OSError, UnicodeError):
+                    pass
+            costs = {
+                "propose": float(traj.usage.get("cost_usd") or 0),
+                "validate": sum(float(c.data.get("cost_usd") or 0)
+                                for c in validation.checks) if validation else 0,
+                "calibrate": result.api_cost_usd if result else 0,
+            }
+            append_jsonl(out / "generated_task_audit.jsonl", {
+                "trajectory_id": traj.trajectory_id, "task_id": path.name,
+                "task_digest": traj.task_digest, "task_dir": str(path),
+                "condition": bridge.condition,
+                "validation_passed": validation.passed if validation else None,
+                "admitted": result.admitted if result else None,
+                "would_b1_admit": result.would_b1_admit if result else None,
+                "k_star": result.k_star if result else None,
+                "oracle_steps": oracle_steps, "api_cost_usd": sum(costs.values()),
+                "api_cost_breakdown_usd": costs,
+            }, fsync=True)
 
         async def episode(assignment, **kwargs):
-            episode_out = Path(kwargs["out_dir"]) if kwargs.get("out_dir") else None
-            tool_log = (episode_out / "solver_tool_usage.jsonl") if episode_out is not None else None
+            tool_log = Path(kwargs["out_dir"]) / ws.LOGS / "solver_model" / USAGE_LOG
+            host_env = dict(os.environ)
+            if not cfg.disable_solver_tool:
+                host_env.update(AES_SOLVER_BASE_URL=endpoint.base_url, AES_SOLVER_MODEL=endpoint.model)
+                host_env["AES_SOLVER_API_KEY"] = os.environ.get(endpoint.api_key_env, "")
             with bridge.ledger.measure("propose"):
                 trajectory = await SharedEpisodeRunner(
-                    kwargs.pop("settings"), proposer_cfg=cfg, solver_tool_log=tool_log,
+                    kwargs.pop("settings"), proposer_cfg=cfg, rewind_admission=bridge.mode == "rewind",
+                    host_env=host_env,
                 ).run(assignment, **kwargs)
             usage = trajectory.usage
             bridge.ledger.record(BudgetEvent(
@@ -305,8 +371,15 @@ def generation_factory(
                 api_completion_tokens=usage.get("completion_tokens") or usage.get("output_tokens") or 0,
                 api_cost_usd=float(usage.get("cost_usd") or 0),
             ))
-            if tool_log is not None and not cfg.disable_solver_tool:
-                record_solver_tool_budget(tool_log, bridge.ledger)
+            if not cfg.disable_solver_tool:
+                metadata = json.loads((Path(kwargs["out_dir"]) / "episode.json").read_text())
+                if not tool_log.is_file() or any(
+                    e.startswith(f"download {ws.LOGS}:") for e in metadata["collection_errors"]
+                ):
+                    raise RuntimeError("solver_model usage log was not recovered from the sandbox")
+                usage["solver_tool"] = record_solver_tool_budget(
+                    tool_log, bridge.ledger, covered_by_episode=True,
+                )
             return trajectory
 
         def workspace_builder(workspace_dir, pool, assignments, include_solver_rollouts, state_dir=None):
@@ -345,13 +418,12 @@ def generation_factory(
             with bridge.ledger.measure("validate"):
                 report = await validate(task, settings, checks=("contamination", "rubric"),
                                         reviewer=reviewer)
-            if report.passed:
-                staged[key] = task, parsed
+            staged[original.path] = task, parsed
             return report
 
         async def admission(original, solver, settings):
             key = original.digest()
-            task, parsed = staged[key]
+            task, parsed = staged[original.path]
             captured = []
             result = await calibrate(
                 task, parsed, endpoint, settings, mode=bridge.mode,
@@ -360,7 +432,9 @@ def generation_factory(
                 base_max_turns=base_turns,
                 split_records=split_records_path(task, settings) if bridge.mode == "rewind" else None,
                 captured_trajectories=captured,
+                policy_version=bridge.policy_version(),
             )
+            calibration_results[original.path] = result
             if result.admitted:
                 bridge.add_task(key, parsed, result, execution_path=task.path, initial_group=captured)
                 append_jsonl(
@@ -384,7 +458,7 @@ def generation_factory(
             settings, proposer=proposer, solver=endpoint, out_dir=out / "rounds",
             pool=bridge.pool, episode_fn=episode, validate_fn=shared_validation,
             calibrate_fn=admission, workspace_fn=workspace_builder,
-            persist_state=cfg.persist_state,
+            persist_state=cfg.persist_state, record_generated=record_generated,
         )
 
     return factory

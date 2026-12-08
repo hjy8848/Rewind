@@ -57,7 +57,8 @@ def order_skills(skills: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
 
 
 def episode_instruction(assignment: Assignment, settings: Settings, *,
-                        web_tools: bool = True, solver_tool: bool = True) -> str:
+                        web_tools: bool = True, solver_tool: bool = True,
+                        rewind_admission: bool = False) -> str:
     val, cal = settings.validation, settings.calibration
     hours = settings.sandbox.proposer_timeout_s / 3600
     tools = [
@@ -77,6 +78,16 @@ def episode_instruction(assignment: Assignment, settings: Settings, *,
     tools.append("- The `harbor` CLI (`harbor task init`, `harbor run`, `harbor check`) and a "
                  "normal Linux shell.")
     tool_text = "\n".join(tools)
+    calibration = f"""Calibration: the current solver attempts the environment several times. It is kept only if the
+mean reward is between {cal.band_low:g} and {cal.band_high:g} and the rewards vary across attempts
+(standard deviation at least {cal.min_reward_std:g}), so the solver sometimes solves it and
+sometimes does not. Rewards [0, 1] have useful spread; [0.5, 0.5] have none."""
+    if rewind_admission:
+        calibration = f"""Calibration: the host keeps the environment if it finds a suitable start. It first tries
+the original environment and can search validated oracle milestones when that start is too hard.
+A suitable start has a mean reward between {cal.band_low:g} and {cal.band_high:g} and a standard
+deviation of at least {cal.min_reward_std:g} across attempts. Rewards [0, 1] have useful spread;
+[0.5, 0.5] have none."""
     return f"""\
 # Your task
 
@@ -118,10 +129,7 @@ instruction shares a {val.ngram_n}-gram with a held-out benchmark task; and the 
 Harbor's task review (`harbor check`) against the Terminal-Bench rubric, which asks, for example,
 whether the tests match the instruction and whether they can be passed without solving the task.
 
-Calibration: the current solver attempts the environment several times. It is kept only if the
-mean reward is between {cal.band_low:g} and {cal.band_high:g} and the rewards vary across attempts
-(standard deviation at least {cal.min_reward_std:g}), so the solver sometimes solves it and
-sometimes does not. Rewards [0, 1] have useful spread; [0.5, 0.5] have none.
+{calibration}
 
 Environments that fail either check come back to you with the host's feedback for revision.
 
@@ -166,7 +174,7 @@ def revision_section(feedback: str, revision: int, max_revisions: int,
 def build_prompt(assignment: Assignment, *, skills: Sequence[tuple[str, str]],
                  settings: Settings, feedback: str | None = None, revision: int = 0,
                  previous_task: str | None = None, web_tools: bool = True,
-                 solver_tool: bool = True) -> str:
+                 solver_tool: bool = True, rewind_admission: bool = False) -> str:
     """The full prompt: skills first, then the episode instruction, then any host feedback.
 
     The result always starts with a Markdown heading, never with ``-``, because it is passed to
@@ -174,7 +182,7 @@ def build_prompt(assignment: Assignment, *, skills: Sequence[tuple[str, str]],
     """
     parts = [_skill_section(name, text) for name, text in order_skills(skills)]
     parts.append(episode_instruction(assignment, settings, web_tools=web_tools,
-                                     solver_tool=solver_tool))
+                                     solver_tool=solver_tool, rewind_admission=rewind_admission))
     if feedback:
         parts.append(revision_section(feedback, revision or 1, settings.calibration.max_revisions,
                                       previous_task))

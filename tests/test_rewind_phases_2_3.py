@@ -28,7 +28,8 @@ async def test_two_update_dry_run_uses_upstream_groups_and_budget(tmp_path, monk
     )
     parsed = parse_task(HarborTask(source)).model_copy(update={"validated_3x": True,
                                                              "sliceable": True,
-                                                             "startable_k": [0, 1, 2]})
+                                                             "startable_k": [0, 1, 2],
+                                                             "prefix_empty_scores": {1: 0.0, 2: 0.0}})
     prepared = tmp_path / "prepared.jsonl"
     validated = tmp_path / "validated.jsonl"
     validated.write_text(parsed.to_json() + "\n")

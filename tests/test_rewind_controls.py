@@ -62,6 +62,174 @@ def _make_task(root: Path, task_id: str, instruction: str, solve_sh: str) -> Har
     return HarborTask(task_dir)
 
 
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_integrity_checks_existing_dependencies_and_all_test_files(tmp_path, overflow):
+    import asyncio
+
+    task = _make_task(tmp_path, "integrity", "Demo", "true\n")
+    for name in (".git", ".venv", "node_modules", "__pycache__"):
+        directory = task.path / name
+        directory.mkdir()
+        (directory / "test_hidden.py").write_text("ignored")
+    dep = task.path / "conftest.py"
+    dep.write_text("original")
+    if overflow:
+        for i in range(501):
+            (task.path / f"existing-{i}").touch()
+
+    class Environment:
+        async def exec(self, *, command, timeout_sec, user):
+            proc = await asyncio.create_subprocess_exec(
+                "bash", "-c", command, cwd=task.path, stdout=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
+            return SimpleNamespace(return_code=proc.returncode, stdout=stdout.decode())
+
+    env = Environment()
+    before = await prefix_pi.snapshot_test_integrity(env, 10)
+    assert list(before["deps"]) == ([] if overflow else ["conftest.py"])
+    (task.path / "test_new_output.py").touch()
+    (task.path / "node_modules" / "test_hidden.py").write_text("changed but ignored")
+    await prefix_pi.verify_test_integrity(env, before, 10)
+
+    dep.write_text("modified")
+    if overflow:
+        await prefix_pi.verify_test_integrity(env, before, 10)
+    else:
+        with pytest.raises(prefix_pi.TestIntegrityError):
+            await prefix_pi.verify_test_integrity(env, before, 10)
+    dep.write_text("original")
+    (task.path / "tests" / "new.py").touch()
+    with pytest.raises(prefix_pi.TestIntegrityError):
+        await prefix_pi.verify_test_integrity(env, before, 10)
+
+
+def test_unknown_positive_baseline_is_not_treated_as_zero(tmp_path):
+    from autoenvscaling.rewind.oracle.step_parser import parse_task
+
+    task = parse_task(_make_task(tmp_path, "baseline", "Demo", "true\n"))
+    with pytest.raises(ValueError, match="at k=1 has not been measured"):
+        task.baseline_score(1)
+    assert task.baseline_score(0) == task.empty_sol_score
+
+
+def test_admission_prompt_changes_only_the_calibration_paragraph():
+    from autoenvscaling.proposer.prompts import build_prompt
+
+    assignment = Assignment("a", "p", 0.5)
+    inputs = {"skills": [], "settings": Settings()}
+    b1 = build_prompt(assignment, **inputs)
+    explicit_b1 = build_prompt(assignment, **inputs, rewind_admission=False)
+    rewind = build_prompt(assignment, **inputs, rewind_admission=True)
+    assert explicit_b1 == b1
+    b1_before, b1_after = b1.split("\n\nCalibration: ", 1)
+    rw_before, rw_after = rewind.split("\n\nCalibration: ", 1)
+    b1_paragraph, b1_suffix = b1_after.split("\n\n", 1)
+    rw_paragraph, rw_suffix = rw_after.split("\n\n", 1)
+    assert (b1_before, b1_suffix) == (rw_before, rw_suffix)
+    assert "is kept only if the" in b1_paragraph
+    assert "keeps the environment if it finds a suitable start" in rw_paragraph
+
+
+def test_litecoder_pool_reuses_matching_week1_parent_traces(tmp_path):
+    from autoenvscaling.rewind.oracle.step_parser import parse_task
+    from autoenvscaling.rewind.training.train import (
+        export_prepared,
+        install_week1_parent_feedback,
+        prepared_tasks,
+    )
+    from autoenvscaling.trajectories.schema import SolverTrajectory
+
+    records = []
+    for name, model in (("parent", "org/model"), ("frozen", "org/model"), ("other", "different")):
+        task = _make_task(tmp_path, name, f"Instruction for {name}", "true\n")
+        parsed = parse_task(task).model_copy(update={"validated_3x": True})
+        trial = SolverTrajectory(f"scan-{name}", name, model, reward=0.4)
+        records.extend([
+            {"id": f"{name}-hash/validated", "value": parsed.model_dump()},
+            {"id": f"{name}-hash/{model}/0", "value": {
+                "mean": 0.4, "task_id": name, "trials": [json.loads(trial.to_json())],
+            }},
+        ])
+    scan = tmp_path / "sweep.jsonl"
+    scan.write_text("".join(json.dumps(r) + "\n" for r in records))
+    holdout = tmp_path / "heldout.json"
+    holdout.write_text(json.dumps({"task_ids": ["frozen"]}))
+    prepared = tmp_path / "prepared.jsonl"
+    export_prepared(scan, holdout, prepared, week1_model="org/model")
+    tasks = prepared_tasks(prepared, holdout)
+    assert [task.task_id for task in tasks] == ["parent"]
+    pool = RewindPool(tmp_path / "pool")
+    entry = pool.admit(HarborTask(Path(tasks[0].task_dir)), copy=False)
+    assert install_week1_parent_feedback(prepared, pool)
+    assert install_week1_parent_feedback(prepared, pool)
+    [trial] = pool.latest_rollout_trajectories(entry.task_id)
+    assert trial.task_id == entry.task_id and trial.trajectory_id == "scan-parent"
+    assert entry.latest_mean == 0.4 and entry.exposures == 0
+
+
+async def test_generated_audit_includes_rewind_only_and_unmeasured_tasks(tmp_path, monkeypatch):
+    from autoenvscaling.calibration.solver import SolverEndpoint
+    from autoenvscaling.results import CheckResult, ValidationReport
+    from autoenvscaling.rewind.oracle.step_parser import parse_task
+    from autoenvscaling.rewind.reporting.generated_tasks import summarize
+    from autoenvscaling.rewind.schemas import CalibrationProbe, CalibrationResult
+    from autoenvscaling.rewind.training import generation
+
+    settings = Settings(work_dir=tmp_path)
+    settings.sandbox.harbor_env = "docker"
+    script = "# STEP 1\ntouch a\n# STEP 2\ntouch b\n# STEP 3\ntouch c\n"
+    admitted = _make_task(tmp_path, "admitted", "Admitted task", script)
+    frozen = _make_task(tmp_path, "frozen", "Frozen task", script)
+    ledger = BudgetLedger(tmp_path / "ledger.jsonl", "audit", 1)
+    added = []
+    bridge = SimpleNamespace(
+        mode="rewind", condition="rewind", pool=None, ledger=ledger, policy_version=lambda: 2,
+        add_task=lambda *args, **kwargs: added.append(args[0]),
+    )
+
+    async def verify(task, *args, **kwargs):
+        return parse_task(task).model_copy(update={"prefix_empty_scores": {1: 0.0}})
+
+    async def review(task, *args, **kwargs):
+        return ValidationReport(task.task_id, [CheckResult("rubric", True, data={"cost_usd": 0.2})])
+
+    async def calibrate(task, *args, **kwargs):
+        return CalibrationResult(
+            task_id=task.task_id, mode="rewind", admitted=True, k_star=1, p0_mean=0.0,
+            total_cal_rollouts=12, would_b1_admit=False, api_cost_usd=0.3, policy_version=2,
+            probes=[
+                CalibrationProbe(k=0, n_rollouts=4, rewards=[0.0] * 4, mean_reward=0.0, variance=0.0),
+                CalibrationProbe(k=1, n_rollouts=8, rewards=[0.0, 1.0] * 4,
+                                 mean_reward=0.5, variance=0.25),
+            ],
+        )
+
+    monkeypatch.setattr(generation, "validate_task", verify)
+    monkeypatch.setattr(generation, "validate", review)
+    monkeypatch.setattr(generation, "calibrate", calibrate)
+    pipeline = generation.generation_factory(
+        settings=settings, bridge=bridge, runner=None, out=tmp_path, neutral=False,
+        base_turns=40, held_out={"frozen"}, concurrency=1,
+    )(ProposerSpec("pi", "test", base_url="http://unused.test/v1"),
+      SolverEndpoint("http://unused.test/v1", "solver"))
+    for task in (admitted, frozen):
+        await pipeline.score(ProposerTrajectory(
+            task.task_id, Assignment("a", "parent", 0.5), "test", "pi",
+            task_dir=str(task.path), usage={"cost_usd": 0.1},
+        ))
+
+    assert added == [admitted.digest()]
+    audit = tmp_path / "generated_task_audit.jsonl"
+    row, skipped = [json.loads(line) for line in audit.read_text().splitlines()]
+    assert (row["would_b1_admit"], row["k_star"], row["oracle_steps"]) == (False, 1, 3)
+    assert row["api_cost_usd"] == pytest.approx(0.6)
+    assert skipped["would_b1_admit"] is None and skipped["k_star"] is None
+    report = summarize([audit])["rewind"]
+    assert report["generated"] == 2 and report["b1_measured"] == 1
+    assert report["admitted"] == 1 and report["would_b1_admit"] == 0
+
+
 # ---- Item 1: persist_state=False & no step-count requirement in proposer prompt ----------------
 
 def test_base_config_disables_persist_state_and_prompt_omits_step_count():

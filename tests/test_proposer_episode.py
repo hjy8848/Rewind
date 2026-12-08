@@ -182,6 +182,88 @@ def checks_from(trajectory: ProposerTrajectory) -> dict:
     return json.loads(tool_turn.content)
 
 
+async def test_rewind_episode_caps_solver_tool_and_accounts_recovered_logs(setup, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+    from types import SimpleNamespace
+
+    from autoenvscaling.calibration.solver import SolverEndpoint
+    from autoenvscaling.pipeline import ProposerSpec
+    from autoenvscaling.rewind.ledger import BudgetLedger
+    from autoenvscaling.rewind.training import generation
+
+    requested = []
+
+    class TaskService(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requested.append(self.path)
+            self.rfile.read(int(self.headers["Content-Length"]))
+            report = json.dumps({
+                "attempts_with_reward": 1, "rewards": [0.5], "mean_reward": 0.5,
+                "reward_std": 0, "band": [0.25, 0.75], "verdict": "no_variance",
+                "wall_time_s": 0.1,
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(report)))
+            self.end_headers()
+            self.wfile.write(report)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), TaskService) as service:
+        thread = Thread(target=service.serve_forever, daemon=True)
+        thread.start()
+        try:
+            root = setup["tmp"]
+            out = root / "collected"
+            url = f"http://127.0.0.1:{service.server_port}"
+            script = setup["script"]
+            script.write_text(FAKE_AGENT + '''
+import subprocess
+assert pathlib.Path(shutil.which("solver_model")) == ws / "tools/solver_model"
+return_codes = []
+for _ in range(3):
+    result = subprocess.run(["solver_model", str(task), "-n", "1"],
+                            text=True, capture_output=True)
+    return_codes.append(result.returncode)
+assert return_codes == [0, 0, 2], return_codes
+assert "call limit reached" in result.stdout
+(ws / "logs" / "solver_status.json").write_text(json.dumps(return_codes))
+''')
+
+            class ServiceHarness(FakeAgentHarness):
+                def prepare(self, **kwargs):
+                    launch = super().prepare(**kwargs)
+                    launch.env["AES_APPTAINER_TASK_SERVICE"] = url
+                    return launch
+
+            original = generation.SharedEpisodeRunner
+            monkeypatch.setattr(generation, "SharedEpisodeRunner", lambda *args, **kwargs: original(
+                *args, **kwargs, backend=LocalBackend(), layout=setup["layout"], poll_s=0.1,
+            ))
+            ledger = BudgetLedger(root / "ledger.jsonl", "pilot", 1, gpus=2)
+            bridge = SimpleNamespace(ledger=ledger, mode="filter_only", pool=None)
+            pipeline = generation.generation_factory(
+                settings=setup["settings"], bridge=bridge, runner=None, out=out, neutral=False,
+                base_turns=40, held_out=set(), concurrency=1,
+                proposer_cfg=generation.ProposerStreamlineConfig(disable_solver_tool=False),
+            )(ProposerSpec("claude-code", "test"), SolverEndpoint(url + "/v1", "test-solver"))
+            traj = await pipeline.episode_fn(
+                setup["assignment"], harness=ServiceHarness(script), model="test",
+                settings=setup["settings"], workspace_dir=setup["workspace"].root, out_dir=out,
+            )
+        finally:
+            service.shutdown()
+            thread.join()
+
+    assert json.loads((out / "logs/solver_status.json").read_text()) == [0, 0, 2]
+    assert requested == ["/tools/solve?n=1", "/tools/solve?n=1"]
+    assert len((out / "logs/solver_model/rewind_usage.jsonl").read_text().splitlines()) == 2
+    assert traj.usage["solver_tool"]["calls"] == 2
+    rows = [json.loads(line) for line in (root / "ledger.jsonl").read_text().splitlines()]
+    assert ledger.totals().gpu_seconds > 0
+    [tool_row] = [row for row in rows if row["rollouts"] == 2]
+    assert tool_row["solver_tool_gpu_seconds"] > 0 and tool_row["gpu_seconds"] == 0
+
+
 async def test_episode_produces_a_task_and_trajectory(setup):
     backend = LocalBackend()
     out = setup["tmp"] / "out"

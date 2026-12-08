@@ -87,17 +87,18 @@ class RewindPool(Pool):
 class RolloutBridge:
     def __init__(self, pool: RewindPool, staircase: StaircaseTaskPool, *, mode, settings,
                  runner, ledger, rng, step, journal: Path, base_max_turns: int, binary=False,
-                 neutral=False, condition=None, split_validator=None):
+                 neutral=False, condition=None, split_validator=None, policy_version=None):
         self.pool, self.staircase, self.mode = pool, staircase, mode
         self.pool.weighted = mode != "filter_only"
         self.settings, self.runner, self.ledger = settings, runner, ledger
         self.rng, self.step, self.journal = rng, step, journal
+        self.policy_version = policy_version or step
         self.base_max_turns, self.binary = base_max_turns, binary
         self.neutral = neutral
         self.condition = condition or mode
         self.split_validator = split_validator
         self.tasks: dict[str, ParsedTask] = {}
-        self.cached_first_groups: dict[str, list[SolverTrajectory]] = {}
+        self.cached_first_groups: dict[str, tuple[int, list[SolverTrajectory]]] = {}
 
     def add_task(self, entry_id: str, parsed: ParsedTask, result: CalibrationResult, *,
                  execution_path: Path | None = None,
@@ -113,11 +114,12 @@ class RolloutBridge:
             task_id=entry_id, n_steps=parsed.n_steps, startable_k=starts,
             k_star=result.k_star, initial_k_star=result.k_star,
         ))
-        if initial_group and not state.history:
-            self.cached_first_groups[entry_id] = list(initial_group)
+        if initial_group and not state.history and result.policy_version is not None:
+            self.cached_first_groups[entry_id] = result.policy_version, list(initial_group)
 
     def _record(self, state, *, phase, k, primary, rewards, effective_timeout,
-                baseline=0.0, progress_rewards=None, reused_calibration=False):
+                baseline=0.0, progress_rewards=None, reused_calibration=False,
+                calibration_version_delta=None):
         row = {"condition": self.condition, "phase": phase, "step": self.step(), "task_id": state.task_id,
                "n_steps": state.n_steps, "k": k, "k_star": state.k_star,
                "is_primary_k": primary, "valid_group": len(set(rewards)) > 1,
@@ -125,6 +127,8 @@ class RolloutBridge:
                "baseline_score": baseline,
                "progress_rewards": progress_rewards if progress_rewards is not None else rewards,
                "reused_calibration": reused_calibration,
+               "policy_version": self.policy_version(),
+               "calibration_version_delta": calibration_version_delta,
                "state": state.model_dump()}
         append_jsonl(self.journal, row)
 
@@ -194,9 +198,10 @@ class RolloutBridge:
     async def rollout_fn(self, entry, task, n, endpoint):
         state = self.pool.staircase[entry.task_id]
         cached = self.cached_first_groups.pop(entry.task_id, None)
-        if cached:
+        version_delta = self.policy_version() - cached[0] if cached else None
+        if cached and version_delta in (0, 1):
             k = state.k_star
-            reused = self._finalize_attempts(entry, cached[:n])
+            reused = self._finalize_attempts(entry, cached[1][:n])
             timeout = configure_solver(endpoint, neutral=self.neutral).timeout_sec
             if len(reused) < n:
                 extra, timeout = await self._draw(entry, task, n - len(reused), endpoint, k, phase="train")
@@ -207,7 +212,8 @@ class RolloutBridge:
             baseline, prog_rewards = self._progress_rewards(entry.task_id, k, rewards)
             self._record(state, phase="train", k=k, primary=True, rewards=rewards,
                          effective_timeout=timeout, baseline=baseline,
-                         progress_rewards=prog_rewards, reused_calibration=True)
+                         progress_rewards=prog_rewards, reused_calibration=True,
+                         calibration_version_delta=version_delta)
             return attempts
 
         k, primary = (0, True) if self.mode == "filter_only" else self.staircase.sample_rollout_k(
@@ -225,7 +231,8 @@ class RolloutBridge:
                 await self._ensure_next_startable(entry, task, state)
             self.staircase.update_after_group(state, self.step(), k, primary, prog_rewards)
         self._record(state, phase="train", k=k, primary=primary, rewards=rewards,
-                     effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards)
+                     effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards,
+                     calibration_version_delta=version_delta)
         return attempts
 
     async def review_fn(self, entry, task, endpoint):

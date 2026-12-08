@@ -1,7 +1,9 @@
 """Materialize a prefix before handing control to Pi."""
 
 import base64
+import json
 import shlex
+import zlib
 from pathlib import Path
 from typing import ClassVar
 
@@ -32,49 +34,60 @@ class TestIntegrityError(WorkspaceArtifactError):
     """A prefix modified tests/ or test dependency files."""
 
 
-_TEST_INTEGRITY_CMD = r'''python3 - <<'PY'
-import hashlib, pathlib
+_TEST_INTEGRITY_SCRIPT = r'''import base64, fnmatch, hashlib, json, os, pathlib, zlib
 
-def digest_file(p: pathlib.Path) -> str:
-    h = hashlib.sha256()
-    with p.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-lines = []
-for root_str in ("/tests", "tests"):
-    root = pathlib.Path(root_str)
-    if not root.exists():
-        lines.append(f"ABSENT:{root_str}")
-        continue
-    if root.is_file():
-        lines.append(f"FILE:{root_str}:{digest_file(root)}")
-        continue
-    files = sorted(p for p in root.rglob("*") if p.is_file() or p.is_symlink())
-    lines.append(f"DIR:{root_str}:{len(files)}")
-    for p in files:
-        if p.is_symlink():
-            lines.append(f"LINK:{p}:{p.readlink()}")
-        else:
-            lines.append(f"FILE:{p}:{digest_file(p)}")
-
-patterns = (
+SKIP = {".git", ".venv", "node_modules", "__pycache__"}
+PATTERNS = (
     "conftest.py", "pytest.ini", "test.sh",
     "requirements-test*.txt", "requirements_test*.txt",
     "test-requirements*.txt", "tests-requirements*.txt",
     "test_*.py", "*_test.py", "*.test.js", "*.test.ts", "*.spec.js", "*.spec.ts",
 )
-cwd = pathlib.Path(".")
-seen = set()
-for pat in patterns:
-    for p in sorted(cwd.rglob(pat)):
-        if p.is_file() and p not in seen:
-            seen.add(p)
-            lines.append(f"DEP:{p.as_posix()}:{digest_file(p)}")
+LIMIT = 500
 
-print("\n".join(lines))
-PY'''
+def fingerprint(p):
+    if p.is_symlink():
+        return ["link", os.readlink(p)]
+    if p.is_file():
+        digest = hashlib.sha256()
+        with p.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                digest.update(chunk)
+        return ["file", digest.hexdigest()]
+    return None
+
+def files(root):
+    if root.name in SKIP:
+        return
+    if root.is_symlink() or root.is_file():
+        yield root
+        return
+    if not root.is_dir():
+        return
+    for directory, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP]
+        for name in dirs + names:
+            path = pathlib.Path(directory) / name
+            if name not in SKIP and (path.is_symlink() or path.is_file()):
+                yield path
+
+tests = {str(p): fingerprint(p) for root in (pathlib.Path("/tests"), pathlib.Path("tests"))
+         for p in files(root)}
+deps = {}
+if previous_paths is not None:
+    paths = json.loads(zlib.decompress(base64.b64decode(previous_paths)))
+    deps = {name: fingerprint(pathlib.Path(name)) for name in paths}
+else:
+    candidates = []
+    for count, p in enumerate(files(pathlib.Path(".")), 1):
+        if count > LIMIT:
+            candidates.clear()
+            break
+        if p.parts[0] != "tests" and any(fnmatch.fnmatchcase(p.name, pat) for pat in PATTERNS):
+            candidates.append(p)
+    deps = {str(p): fingerprint(p) for p in candidates}
+print(json.dumps({"tests": tests, "deps": deps}, sort_keys=True))
+'''
 
 
 def diagnostics_dir(agent_logs: Path) -> Path:
@@ -117,17 +130,28 @@ async def check_workspace(environment, timeout: int) -> None:
         raise WorkspaceArtifactError("REWIND workspace did not pass the oracle artifact check")
 
 
-async def snapshot_test_integrity(environment, timeout: int) -> str:
-    """Capture SHA-256 hashes of /tests, ./tests, and pre-existing test dependency files."""
-    result = await exec_as_trial_agent(environment, command=_TEST_INTEGRITY_CMD, timeout_sec=timeout)
+async def _test_integrity(environment, timeout: int, dependency_paths=None) -> dict:
+    encoded = None
+    if dependency_paths is not None:
+        encoded = base64.b64encode(zlib.compress(json.dumps(dependency_paths).encode())).decode()
+    command = f"python3 - <<'PY'\nprevious_paths = {encoded!r}\n{_TEST_INTEGRITY_SCRIPT}PY"
+    result = await exec_as_trial_agent(environment, command=command, timeout_sec=timeout)
     if result.return_code != 0:
         raise RewindEnvironmentError("REWIND test integrity snapshot failed")
-    return (result.stdout or "").strip()
+    try:
+        return json.loads(result.stdout or "")
+    except ValueError as error:
+        raise RewindEnvironmentError("REWIND test integrity snapshot was invalid") from error
 
 
-async def verify_test_integrity(environment, before: str, timeout: int) -> None:
-    """Verify tests/ and test dependency files were not modified by prefix execution."""
-    after = await snapshot_test_integrity(environment, timeout)
+async def snapshot_test_integrity(environment, timeout: int) -> dict:
+    """Capture hashes of tests and pre-existing test dependencies in a bounded scan."""
+    return await _test_integrity(environment, timeout)
+
+
+async def verify_test_integrity(environment, before: dict, timeout: int) -> None:
+    """Check all test files and only the previously recorded dependency paths."""
+    after = await _test_integrity(environment, timeout, list(before["deps"]))
     if after != before:
         raise TestIntegrityError("REWIND prefix modified tests/ or test dependency files")
 
