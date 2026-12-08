@@ -26,7 +26,7 @@ from autoenvscaling.config import Settings
 from autoenvscaling.proposer.solver_tool import build_report
 from autoenvscaling.rewind.runner import DockerPublicNetworkRunner, RewindRunner
 from autoenvscaling.tasks import HarborTask
-from autoenvscaling.validation.admission import EMPTY, REFERENCE, validate
+from autoenvscaling.validation.admission import EXECUTION_CHECKS, validate
 from autoenvscaling.validation.harbor_runner import HarborRunner, TrialRunner
 
 logger = logging.getLogger(__name__)
@@ -147,17 +147,21 @@ class DockerTaskService:
             _extract_task_archive(archive, task_dir)
         except (tarfile.TarError, ValueError, OSError) as exc:
             return {"passed": False, "error": f"invalid task archive: {exc}", "checks": []}
-        checks = (REFERENCE,) if only == "reference" else (EMPTY,) if only == "empty" else (
-            "build", REFERENCE, EMPTY,
-        )
         try:
             report = await validate(
                 HarborTask(task_dir),
                 self._settings,
-                checks=checks,
+                checks=EXECUTION_CHECKS,
                 runner=self._make_runner(work / "jobs"),
             )
-            return report.to_dict()
+            payload = report.to_dict()
+            if only in ("reference", "empty"):
+                wanted = "reference_solution" if only == "reference" else "empty_solution"
+                filtered = [c for c in payload.get("checks", []) if c["name"] == wanted]
+                if filtered:
+                    payload["checks"] = filtered
+                    payload["passed"] = all(c["passed"] for c in filtered)
+            return payload
         except Exception as exc:
             logger.exception("DockerTaskService validate failed")
             return {"passed": False, "error": f"{type(exc).__name__}: {exc}", "checks": []}

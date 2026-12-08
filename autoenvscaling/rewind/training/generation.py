@@ -20,7 +20,13 @@ from autoenvscaling.pipeline import (
 )
 from autoenvscaling.proposer import workspace as ws
 from autoenvscaling.proposer.episode import EpisodeRunner
-from autoenvscaling.results import CalibrationReport, CheckResult, ValidationReport
+from autoenvscaling.results import (
+    CONTAMINATION,
+    RUBRIC,
+    CalibrationReport,
+    CheckResult,
+    ValidationReport,
+)
 from autoenvscaling.rewind.calibration.calibrator import calibrate
 from autoenvscaling.rewind.oracle.step_parser import parse_steps
 from autoenvscaling.rewind.oracle.validator import split_records_path, validate_task
@@ -477,7 +483,7 @@ def generation_factory(
                     CheckResult("rewind_shared_validation", False, "Oracle admission or stability failed")
                 ])
             with bridge.ledger.measure("validate"):
-                report = await validate(task, settings, checks=("contamination", "rubric"),
+                report = await validate(task, settings, checks=(CONTAMINATION, RUBRIC),
                                         reviewer=reviewer)
             staged[original.path] = task, parsed
             return report

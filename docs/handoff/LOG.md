@@ -38,3 +38,13 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Added minimal 6-line `max_solve_calls` / `max_solve_n` enforcement in `DockerTaskService.handle_solve` (wired from `proposer_cfg`), keeping it simple with zero auth/AST bloat.
 - **Next step**:
   - Sync to `a3`, run 1 quick `aes-validate` + `solver_model` smoke check, and immediately launch the 10+10 B1 proposer pilot (`pilot_b1_solver_off.toml` vs `pilot_b1_solver_on.toml`).
+
+---
+
+## 2026-12-08 21:27 — Gemini (Fix `rubric_review` check name & `DockerTaskService` `--only`)
+- **What changed**:
+  - Fixed `generation.py` passing `"rubric"` instead of `RUBRIC` (`"rubric_review"`) to `validate(...)`, which was raising `ValueError: unknown checks: ['rubric']` right after build/reference/empty passed.
+  - Fixed `DockerTaskService.run_validate` to always run `EXECUTION_CHECKS` together (matching upstream `validate()` requirement) and filter the response when `--only reference|empty` is requested.
+  - Also fixed Harbor Docker `public_network=True` via `DockerPublicNetworkRunner` (`67bc75a`).
+- **Next step**:
+  - Sync this commit to `a3` and re-score the already-generated tasks (or cleanly restart the 10+10 pilot) so all episodes proceed through contamination + `rubric_review` + calibration to `pilot_summary.json`.
