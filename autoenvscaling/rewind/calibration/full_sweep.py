@@ -289,12 +289,13 @@ async def sweep(args, solver_port: int | None = None, proposer_port: int | None 
                     if annotated:
                         solve.write_text(annotated, encoding="utf-8")
                 parsed = await validate_task(task, settings, runner, ledger=ledger,
-                                             records=work / "validation.jsonl", concurrency=args.concurrency)
+                                             records=work / "validation.jsonl", concurrency=args.concurrency,
+                                             lazy_splits=False)
                 if journal.rows.get(f"{key}/annotation") and (not parsed or not parsed.sliceable):
                     solve.write_text(script, encoding="utf-8")
                     parsed = await validate_task(task, settings, runner, ledger=ledger,
                                                  records=work / "original-validation.jsonl",
-                                                 concurrency=args.concurrency)
+                                                 concurrency=args.concurrency, lazy_splits=False)
                 await journal.write_task(key, marker, parsed.model_dump() if parsed else None)
             if journal.rows[marker] is None:
                 return {"task_id": root.name, "status": "rejected"}, None

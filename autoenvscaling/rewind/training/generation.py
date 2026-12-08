@@ -14,13 +14,13 @@ from autoenvscaling.proposer import workspace as ws
 from autoenvscaling.proposer.episode import EpisodeRunner
 from autoenvscaling.results import CalibrationReport, CheckResult, ValidationReport
 from autoenvscaling.rewind.calibration.calibrator import calibrate
-from autoenvscaling.rewind.oracle.validator import validate_task
+from autoenvscaling.rewind.oracle.validator import split_records_path, validate_task
 from autoenvscaling.rewind.runtime import (
     append_jsonl,
     load_jsonl_rows,
     prepare_singularity_task,
 )
-from autoenvscaling.rewind.schemas import BudgetEvent
+from autoenvscaling.rewind.schemas import BudgetEvent, progress_score
 from autoenvscaling.rewind.training.prompt_builder import configure_solver, shared_proposer_prompt
 from autoenvscaling.validation.admission import validate
 
@@ -245,12 +245,17 @@ def generation_factory(
         async def admission(original, solver, settings):
             key = original.digest()
             task, parsed = staged[key]
-            result = await calibrate(task, parsed, endpoint, settings, mode=bridge.mode,
-                                     runner=runner, ledger=bridge.ledger, strict=True,
-                                     offline=settings.sandbox.harbor_env == "singularity",
-                                     base_max_turns=base_turns)
+            captured = []
+            result = await calibrate(
+                task, parsed, endpoint, settings, mode=bridge.mode,
+                runner=runner, ledger=bridge.ledger, strict=True,
+                offline=settings.sandbox.harbor_env == "singularity",
+                base_max_turns=base_turns,
+                split_records=split_records_path(task, settings) if bridge.mode == "rewind" else None,
+                captured_trajectories=captured,
+            )
             if result.admitted:
-                bridge.add_task(key, parsed, result, execution_path=task.path)
+                bridge.add_task(key, parsed, result, execution_path=task.path, initial_group=captured)
                 append_jsonl(
                     out / "generated_tasks.jsonl",
                     {"entry_id": key, "task": parsed.model_dump(), "calibration": result.model_dump()},
@@ -258,6 +263,9 @@ def generation_factory(
                 )
             ratings = next((probe.rewards for probe in result.probes if probe.k == result.k_star),
                            result.probes[0].rewards)
+            if bridge.mode == "rewind" and result.admitted and result.k_star:
+                baseline = parsed.baseline_score(result.k_star)
+                ratings = [progress_score(r, baseline) for r in ratings]
             rules = settings.calibration
             if not result.admitted and CalibrationReport(original.task_id, ratings, rules.band_low,
                                                          rules.band_high, rules.min_reward_std).passed:

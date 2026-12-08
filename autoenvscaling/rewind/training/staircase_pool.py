@@ -11,9 +11,11 @@ from autoenvscaling.rewind.schemas import StaircaseState
 @dataclass(frozen=True)
 class StaircaseConfig:
     mastered_anchor_weight: float = 0.15
+    rewind_cooldown_groups: int = 2
     ablation_fixed_k: bool = False
     ablation_single_step_staircase: bool = False
     ablation_no_local_mix: bool = False
+    ablation_local_mix_75_25: bool = False
     ablation_random_k: bool = False
 
 
@@ -32,9 +34,13 @@ class StaircaseTaskPool:
     def sample_rollout_k(self, state: StaircaseState, rng: Random) -> tuple[int, bool]:
         if self.cfg.ablation_random_k:
             return rng.choice(state.startable_k), True
-        if state.k_star == 0 or self.cfg.ablation_no_local_mix or rng.random() < 0.75:
-            return state.k_star, True
-        return self.prev_startable(state, state.k_star), False
+        if self.cfg.ablation_local_mix_75_25:
+            if state.k_star == 0 or self.cfg.ablation_no_local_mix or rng.random() < 0.75:
+                return state.k_star, True
+            return self.prev_startable(state, state.k_star), False
+        if state.pending_probe_k is not None:
+            return state.pending_probe_k, False
+        return state.k_star, True
 
     def update_after_group(self, state: StaircaseState, global_step: int, k_used: int,
                            is_primary_k: bool, group_rewards: list[float]) -> None:
@@ -44,20 +50,66 @@ class StaircaseTaskPool:
         variance = sum((reward - mean) ** 2 for reward in group_rewards) / len(group_rewards)
         state.history.append({"global_step": global_step, "k_used": k_used,
                               "is_primary_k": is_primary_k, "mean": mean, "var": variance})
-        if self.cfg.ablation_fixed_k or self.cfg.ablation_random_k or not is_primary_k:
+        if self.cfg.ablation_fixed_k or self.cfg.ablation_random_k:
             return
 
         threshold = 1 if self.cfg.ablation_single_step_staircase else 2
+        if self.cfg.ablation_local_mix_75_25:
+            if not is_primary_k:
+                return
+            if mean >= 0.75:
+                state.consecutive_high += 1
+                state.consecutive_low = 0
+                if state.consecutive_high >= threshold:
+                    if state.k_star > 0:
+                        state.k_star = self.prev_startable(state, state.k_star)
+                        state.consecutive_high = 0
+                    else:
+                        state.mastered_zero = True
+                        state.sampling_weight = self.cfg.mastered_anchor_weight
+            elif mean <= 0.25:
+                state.consecutive_low += 1
+                state.consecutive_high = 0
+                if state.consecutive_low >= threshold:
+                    next_k = self.next_startable(state, state.k_star)
+                    if next_k is not None:
+                        state.k_star = next_k
+                        state.consecutive_low = 0
+                        state.mastered_zero = False
+                        state.sampling_weight = 1.0
+            else:
+                state.consecutive_high = 0
+                state.consecutive_low = 0
+            return
+
+        # Default probe-rewind policy.
+        if not is_primary_k:
+            if state.pending_probe_k == k_used:
+                state.pending_probe_k = None
+                if mean >= 0.25 and variance > 0.0:
+                    state.k_star = k_used
+                    state.consecutive_high = 0
+                    state.consecutive_low = 0
+                    state.rewind_cooldown = 0
+                else:
+                    state.rewind_cooldown = self.cfg.rewind_cooldown_groups
+                    state.consecutive_high = 0
+            return
+
+        in_cooldown = state.rewind_cooldown > 0
+        if in_cooldown:
+            state.rewind_cooldown -= 1
+
         if mean >= 0.75:
             state.consecutive_high += 1
             state.consecutive_low = 0
-            if state.consecutive_high >= threshold:
-                if state.k_star > 0:
-                    state.k_star = self.prev_startable(state, state.k_star)
+            if state.k_star > 0:
+                if not in_cooldown:
+                    state.pending_probe_k = self.prev_startable(state, state.k_star)
                     state.consecutive_high = 0
-                else:
-                    state.mastered_zero = True
-                    state.sampling_weight = self.cfg.mastered_anchor_weight
+            elif state.consecutive_high >= threshold:
+                state.mastered_zero = True
+                state.sampling_weight = self.cfg.mastered_anchor_weight
         elif mean <= 0.25:
             state.consecutive_low += 1
             state.consecutive_high = 0
@@ -66,6 +118,8 @@ class StaircaseTaskPool:
                 if next_k is not None:
                     state.k_star = next_k
                     state.consecutive_low = 0
+                    state.rewind_cooldown = 0
+                    state.pending_probe_k = None
                     state.mastered_zero = False
                     state.sampling_weight = 1.0
         else:

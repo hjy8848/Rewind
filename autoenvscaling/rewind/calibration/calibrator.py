@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from pathlib import Path
 from statistics import fmean, pvariance
 from time import time
 
@@ -13,6 +15,7 @@ from autoenvscaling.calibration.solver import SolverEndpoint, run_solver
 from autoenvscaling.config import Settings
 from autoenvscaling.results import CalibrationReport
 from autoenvscaling.rewind.ledger import BudgetLedger
+from autoenvscaling.rewind.oracle.validator import record_split_result, validate_split_k
 from autoenvscaling.rewind.runner import RewindRunner, split_scripts
 from autoenvscaling.rewind.schemas import (
     BudgetEvent,
@@ -24,6 +27,7 @@ from autoenvscaling.rewind.schemas import (
 )
 from autoenvscaling.rewind.training.prompt_builder import text_hint
 from autoenvscaling.tasks import HarborTask
+from autoenvscaling.trajectories.schema import SolverTrajectory, Turn
 from autoenvscaling.validation.harbor_runner import TrialRunner
 
 logger = logging.getLogger(__name__)
@@ -98,9 +102,41 @@ class AccountedRunner:
         return result
 
 
-async def calibrate(task: HarborTask, parsed: ParsedTask, solver: SolverEndpoint, settings: Settings,
-                    *, mode: CalibrationMode, runner: TrialRunner, ledger: BudgetLedger,
-                    offline=False, strict=False, base_max_turns=None) -> CalibrationResult:
+def _load_scored_trajectories(path: Path, limit: int) -> list[SolverTrajectory]:
+    if not path.is_file():
+        return []
+    trajectories: list[SolverTrajectory] = []
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("reward") is None:
+                continue
+            row = dict(row)
+            row["turns"] = [Turn(**turn) for turn in row.get("turns", [])]
+            trajectories.append(SolverTrajectory(**row))
+            if len(trajectories) >= limit:
+                break
+    return trajectories
+
+
+async def calibrate(
+    task: HarborTask,
+    parsed: ParsedTask,
+    solver: SolverEndpoint,
+    settings: Settings,
+    *,
+    mode: CalibrationMode,
+    runner: TrialRunner,
+    ledger: BudgetLedger,
+    offline: bool = False,
+    strict: bool = False,
+    base_max_turns: int | None = None,
+    split_records: Path | None = None,
+    split_validator: Callable[[int], Awaitable[tuple[bool, float | None]]] | None = None,
+    captured_trajectories: list[SolverTrajectory] | None = None,
+) -> CalibrationResult:
     counted = AccountedRunner(runner, ledger)
     original = await calibrate_at_zero(task, solver, settings, mode=mode,
                                       runner=RewindRunner(counted, offline=offline))
@@ -114,20 +150,57 @@ async def calibrate(task: HarborTask, parsed: ParsedTask, solver: SolverEndpoint
 
     rules = settings.calibration
     if original.passed:
+        if captured_trajectories is not None:
+            cal_file = band.calibration_dir(task, settings) / "trajectories.jsonl"
+            captured_trajectories.extend(_load_scored_trajectories(cal_file, len(original.rewards)))
         return result(0)
     if original.mean > rules.band_high:
         return result(reason="too_easy")
     if original.mean >= rules.band_low:
         return result(reason="zero_variance")
-    if mode == "filter_only" or (mode == "rewind" and not parsed.sliceable):
+    if mode == "filter_only":
         return result(reason="unrecoverable")
 
-    starts = parsed.startable_k[1:] if mode == "rewind" else list(range(1, parsed.n_steps))
-    grid = coarse_grid(starts, parsed.n_steps)
+    use_lazy = mode == "rewind" and (split_validator is not None or split_records is not None)
+    if mode == "rewind":
+        if parsed.n_steps < 3:
+            return result(reason="unrecoverable")
+        if not use_lazy and not parsed.sliceable:
+            return result(reason="unrecoverable")
+        candidates = (
+            [k for k in range(1, parsed.n_steps)
+             if k in parsed.startable_k or k not in parsed.checked_k]
+            if use_lazy
+            else list(parsed.startable_k[1:])
+        )
+    else:
+        candidates = list(range(1, parsed.n_steps))
+    if not candidates:
+        return result(reason="unrecoverable")
+
+    async def ensure_valid_split(k: int) -> bool:
+        if not use_lazy:
+            return True
+        if k in parsed.checked_k:
+            return k in parsed.startable_k
+        if split_validator is not None:
+            passed, baseline = await split_validator(k)
+        else:
+            assert split_records is not None
+            passed, baseline = await validate_split_k(
+                task, parsed, k, settings, runner,
+                ledger=ledger, records=split_records, strict=strict,
+            )
+        record_split_result(parsed, k, passed=passed, baseline=baseline)
+        return passed
+
+    grid = coarse_grid(candidates, parsed.n_steps)
     samples: dict[int, list[float]] = {}
+    attempts_by_k: dict[int, list[SolverTrajectory]] = {}
 
     async def probe(k, total):
         rewards = samples.setdefault(k, [])
+        stored = attempts_by_k.setdefault(k, [])
         hints = None
         endpoint = solver
         prefix = ""
@@ -146,7 +219,9 @@ async def calibrate(task: HarborTask, parsed: ParsedTask, solver: SolverEndpoint
                                     runner=trial_runner, hints=hints)
 
         attempts = await draw_scored(draw, total - len(rewards))
-        rewards.extend(attempt.reward for attempt in attempts if attempt.reward is not None)
+        scored_attempts = [attempt for attempt in attempts if attempt.reward is not None]
+        stored.extend(scored_attempts)
+        rewards.extend(attempt.reward for attempt in scored_attempts)
         if len(rewards) < total:
             raise band.SolverUnavailableError(f"k={k} did not produce {total} valid rewards")
         # For physical REWIND prefixes (k > 0), score progress above baseline e_k so
@@ -158,14 +233,26 @@ async def calibrate(task: HarborTask, parsed: ParsedTask, solver: SolverEndpoint
         probes[:] = [prior for prior in probes if prior.k != k] + [record]
         return record
 
-    estimates = {k: (await probe(k, 4)).mean_reward for k in grid}
-    upper = next((k for k in grid if estimates[k] >= rules.band_low), None)
+    # Probe coarse grid in ascending k order; stop moving right on the first qualified point.
+    estimates: dict[int, float] = {}
+    upper: int | None = None
+    lower = 0
+    for k in grid:
+        if not await ensure_valid_split(k):
+            continue
+        rec = await probe(k, 4)
+        estimates[k] = rec.mean_reward
+        if rec.mean_reward >= rules.band_low:
+            upper = k
+            break
+        lower = k
     if upper is None:
         return result(reason="unrecoverable")
-    lower = max((k for k in grid if k < upper), default=0)
     candidate = None
-    for k in starts:
+    for k in candidates:
         if lower < k < upper:
+            if not await ensure_valid_split(k):
+                continue
             mean = (await probe(k, 4)).mean_reward
             if rules.band_low <= mean <= rules.band_high:
                 candidate = k
@@ -177,6 +264,8 @@ async def calibrate(task: HarborTask, parsed: ParsedTask, solver: SolverEndpoint
     confirmed = await probe(candidate, 8)
     if rules.band_low <= confirmed.mean_reward <= rules.band_high:
         if confirmed.variance**0.5 >= rules.min_reward_std:
+            if captured_trajectories is not None:
+                captured_trajectories.extend(attempts_by_k[candidate][:8])
             return result(candidate)
         return result(reason="zero_variance")
     return result(reason="unrecoverable")

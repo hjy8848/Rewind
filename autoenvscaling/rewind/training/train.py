@@ -13,6 +13,7 @@ from autoenvscaling.config import Settings
 from autoenvscaling.rewind.calibration.calibrator import calibrate
 from autoenvscaling.rewind.evaluation.heldout_runner import load_holdout
 from autoenvscaling.rewind.ledger import BudgetLedger
+from autoenvscaling.rewind.oracle.validator import split_records_path
 from autoenvscaling.rewind.runner import BoundedRunner, offline_harbor
 from autoenvscaling.rewind.runtime import (
     append_jsonl,
@@ -207,31 +208,35 @@ async def _calibrate_initial_pool(
     async def initialize(parsed: ParsedTask):
         result = previous.get(parsed.task_id)
         if result is not None:
-            return result
+            return result, []
         task = HarborTask(Path(parsed.task_dir))
+        captured = []
         async with gate:
             if ledger.should_stop():
-                return None
+                return None, []
             result = await calibrate(
                 task, parsed, endpoint, settings, mode=mode, runner=runner,
                 ledger=ledger, offline=offline, strict=True, base_max_turns=base_turns,
+                split_records=split_records_path(task, settings) if mode == "rewind" else None,
+                captured_trajectories=captured,
             )
             async with write_lock:
                 append_jsonl(results_path, result.to_json(), fsync=True)
-        return result
+        return result, captured
 
     results_by_task = await asyncio.gather(
         *(initialize(parsed) for parsed in tasks), return_exceptions=True,
     )
-    for parsed, result in zip(tasks, results_by_task, strict=True):
-        if isinstance(result, BaseException):
+    for parsed, item in zip(tasks, results_by_task, strict=True):
+        if isinstance(item, BaseException):
             if ledger.should_stop():
                 await trainer.close()
-            raise result
+            raise item
+        result, captured = item
         if result is not None and result.admitted:
             task = HarborTask(Path(parsed.task_dir))
             entry = pool.admit(task, source="rewind", copy=False, calibration=result.model_dump())
-            bridge.add_task(entry.task_id, parsed, result)
+            bridge.add_task(entry.task_id, parsed, result, initial_group=captured)
 
 
 async def run(args, config):

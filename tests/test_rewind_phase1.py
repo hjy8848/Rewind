@@ -116,15 +116,29 @@ async def test_validator_resumes_and_admits_only_a_full_scoring_suffix(tmp_path,
     monkeypatch.setattr(validator, "validate", admission)
     ledger = BudgetLedger(tmp_path / "ledger.jsonl", "week1", 1)
     kwargs = {"ledger": ledger, "records": tmp_path / "valid.jsonl"}
-    parsed = await validator.validate_task(HarborTask(task_dir), Settings(), Runner(), **kwargs)
+    # Default lazy validation runs only shared B1 checks (no k >= 1 probes).
+    lazy_parsed = await validator.validate_task(HarborTask(task_dir), Settings(), Runner(), **kwargs)
     assert source.read_bytes() == original
+    assert lazy_parsed.validated_3x and not lazy_parsed.sliceable and lazy_parsed.startable_k == [0]
+    assert lazy_parsed.checked_k == [0]
+    assert calls == ["admission", ("rewind-stability", 3)]
+
+    # Eager split validation (used by Week-1 sweep) validates prefix -> baseline -> suffix.
+    parsed = await validator.validate_task(
+        HarborTask(task_dir), Settings(), Runner(), lazy_splits=False, **kwargs,
+    )
     assert parsed.validated_3x and parsed.sliceable and parsed.startable_k == [0, 1]
-    assert parsed.prefix_empty_scores == {0: 0.0, 1: 0.1}
-    assert calls == ["admission", ("rewind-stability", 3),
-                     ("rewind-suffix-1", 1), ("rewind-prefix-1", 1), ("rewind-suffix-2", 1)]
+    assert parsed.prefix_empty_scores == {0: 0.0, 1: 0.1, 2: 0.1}
+    assert calls == [
+        "admission", ("rewind-stability", 3),
+        ("rewind-prefix-1", 1), ("rewind-suffix-1", 1),
+        ("rewind-prefix-2", 1), ("rewind-suffix-2", 1),
+    ]
     calls.clear()
-    assert await validator.validate_task(HarborTask(task_dir), Settings(), Runner(), **kwargs) == parsed
-    assert calls == [] and ledger.totals(phase="validate").rollouts == 8
+    assert await validator.validate_task(
+        HarborTask(task_dir), Settings(), Runner(), lazy_splits=False, **kwargs,
+    ) == parsed
+    assert calls == [] and ledger.totals(phase="validate").rollouts == 9
 
 
 @pytest.mark.parametrize(("infra", "exception"), [(True, None), (False, "SandboxTerminatedError")])
@@ -152,17 +166,17 @@ async def test_probe_infrastructure_failure_is_not_cached(tmp_path, infra, excep
                                            exception_type=exception if len(trials) == 1 else None)])
 
     ledger = BudgetLedger(tmp_path / "ledger.jsonl", "week1", 1)
-    with pytest.raises(RuntimeError, match="suffix-1 environment failure"):
+    with pytest.raises(RuntimeError, match="prefix-1 environment failure"):
         await validator.validate_task(HarborTask(tmp_path), Settings(), Runner(),
-                                      ledger=ledger, records=records)
-    assert "isolated-suffix-1" not in records.read_text()
-    assert "isolated-suffix-2" in records.read_text()
+                                      ledger=ledger, records=records, lazy_splits=False)
+    assert "isolated-prefix-1" not in records.read_text()
     assert "isolated-prefix-2" in records.read_text()
+    assert "isolated-suffix-2" in records.read_text()
     result = await validator.validate_task(HarborTask(tmp_path), Settings(), Runner(),
-                                           ledger=ledger, records=records)
+                                           ledger=ledger, records=records, lazy_splits=False)
     assert trials == [
-        "rewind-suffix-1", "rewind-suffix-2", "rewind-prefix-2",
-        "rewind-suffix-1", "rewind-prefix-1",
+        "rewind-prefix-1", "rewind-prefix-2", "rewind-suffix-2",
+        "rewind-prefix-1", "rewind-suffix-1",
     ]
     assert result.startable_k == [0, 1, 2]
 
@@ -270,7 +284,8 @@ async def test_b3_scales_timeout_and_preserves_pi_options(tmp_path, monkeypatch,
     result = await calibrator.calibrate(task, validator.parse_task(task), solver, Settings(),
                                         mode="text_hint", runner=None, ledger=ledger,
                                         base_max_turns=20)
-    assert result.k_star == 1 and calls == [(105.0, 4), (110.0, 4), (105.0, 4)]
+    # Coarse search stops at k=1 as soon as it qualifies, without probing k=2.
+    assert result.k_star == 1 and calls == [(105.0, 4), (105.0, 4)]
     assert "agent_timeout_sec=105.000" in caplog.text
 
 
@@ -289,8 +304,9 @@ async def test_week1_docker_backend_runs_without_apptainer(tmp_path, monkeypatch
         assert argv == ["git", "rev-parse", "HEAD"]
         return SimpleNamespace(returncode=0, stdout=b"docker-test-commit\n")
 
-    async def fake_validate(task, settings, runner, *, ledger, records, concurrency):
+    async def fake_validate(task, settings, runner, *, ledger, records, concurrency, lazy_splits=True):
         assert settings.sandbox.harbor_env == "docker"
+        assert lazy_splits is False
         return validator.parse_task(task).model_copy(update={
             "validated_3x": True, "sliceable": True, "startable_k": [0, 1],
         })
@@ -348,8 +364,11 @@ async def test_validator_rejects_prefix_with_high_empty_baseline(tmp_path):
     ]
     records.write_text("".join(json.dumps(r) + "\n" for r in saved))
 
+    seen_labels = []
+
     class Runner:
         async def run(self, task_dir, agent, *, label):
+            seen_labels.append(label)
             trial_dir = tmp_path / label
             (trial_dir / "rewind").mkdir(parents=True)
             (trial_dir / "rewind" / "rewind-prefix-ok").touch()
@@ -362,10 +381,12 @@ async def test_validator_rejects_prefix_with_high_empty_baseline(tmp_path):
 
     ledger = BudgetLedger(tmp_path / "ledger.jsonl", "week1", 1)
     parsed = await validator.validate_task(
-        HarborTask(tmp_path), Settings(), Runner(), ledger=ledger, records=records,
+        HarborTask(tmp_path), Settings(), Runner(), ledger=ledger, records=records, lazy_splits=False,
     )
     assert parsed.startable_k == [0, 1]
     assert parsed.prefix_empty_scores == {0: 0.0, 1: 0.2, 2: 0.8}
+    # k=2 failed baseline check (0.8 >= 0.5) so suffix-2 was never run.
+    assert "rewind-suffix-2" not in seen_labels
 
 
 async def test_calibrator_and_staircase_prevent_prefix_baseline_freeloading(tmp_path, monkeypatch):
@@ -433,3 +454,176 @@ async def test_calibrator_and_staircase_prevent_prefix_baseline_freeloading(tmp_
         attempts = await bridge.rollout_fn(entry, task, 4, solver)
         assert [a.reward for a in attempts] == [0.8] * 4
     assert pool.staircase[entry.task_id].k_star == 1
+
+
+async def test_lazy_split_validation_and_ascending_early_stop_coarse_grid(tmp_path, monkeypatch):
+    from autoenvscaling.trajectories.schema import SolverTrajectory, Turn
+
+    solution = tmp_path / "solution"
+    solution.mkdir()
+    (solution / "solve.sh").write_text(
+        "".join(f"# STEP {i}\ntouch s{i}\n" for i in range(1, 10))
+    )
+    task = HarborTask(tmp_path)
+    # Start from a lazy-validated ParsedTask: only k=0 validated.
+    parsed = validator.parse_task(task).model_copy(update={
+        "validated_3x": True,
+        "sliceable": False,
+        "startable_k": [0],
+        "checked_k": [0],
+        "prefix_empty_scores": {0: 0.0},
+    })
+    solver = SolverEndpoint("http://solver.test", "test")
+
+    async def at_zero(*args, **kwargs):
+        return CalibrationReport(task.task_id, rewards=[0.0] * 4)
+
+    validated_ks = []
+
+    async def fake_split_validator(k: int):
+        validated_ks.append(k)
+        return True, 0.0
+
+    probed_ks = []
+
+    async def fake_solve(task, endpoint, *, n, runner, **kwargs):
+        # Count steps encoded in prefix to identify k.
+        import base64
+        prefix_text = base64.b64decode(runner.prefix).decode("utf-8") if runner.prefix else ""
+        k = prefix_text.count("touch s")
+        probed_ks.append((k, n))
+        if k == 2:
+            rewards = [0.0] * n
+        elif k == 4:
+            rewards = [0.8] * n  # >= 0.25 -> coarse search must stop here without probing 7 or 8
+        elif k == 3:
+            rewards = [0.0, 1.0] * (n // 2)  # mean=0.5, std=0.5
+        else:
+            raise AssertionError(f"unexpected probe at k={k}")
+        return [
+            SolverTrajectory(
+                f"k{k}-{i}", task.task_id, endpoint.model,
+                turns=[Turn("user", "solve"), Turn("assistant", "done")],
+                reward=r,
+            )
+            for i, r in enumerate(rewards)
+        ]
+
+    monkeypatch.setattr(calibrator, "calibrate_at_zero", at_zero)
+    monkeypatch.setattr(calibrator, "run_solver", fake_solve)
+    ledger = BudgetLedger(tmp_path / "ledger.jsonl", "exp", 1)
+    captured: list[SolverTrajectory] = []
+    result = await calibrator.calibrate(
+        task, parsed, solver, Settings(), mode="rewind", runner=None, ledger=ledger,
+        split_validator=fake_split_validator, captured_trajectories=captured,
+    )
+    assert result.admitted and result.k_star == 3
+    # Coarse grid for n_steps=9 is [2, 4, 7, 8]; stopping at 4 means 7 and 8 are never validated/probed.
+    assert validated_ks == [2, 4, 3]
+    assert probed_ks == [(2, 4), (4, 4), (3, 4), (3, 4)]
+    assert parsed.startable_k == [0, 2, 3, 4]
+    assert parsed.checked_k == [0, 2, 3, 4]
+    assert parsed.sliceable is True
+    assert len(captured) == 8 and all(t.turns for t in captured)
+
+
+async def test_calibration_group_reuse_for_b1_and_rewind_and_lazy_training_advance(tmp_path, monkeypatch):
+    from random import Random
+
+    from autoenvscaling.rewind.schemas import CalibrationResult
+    from autoenvscaling.rewind.training import rollout_fn
+    from autoenvscaling.rewind.training.rollout_fn import RewindPool, RolloutBridge
+    from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
+    from autoenvscaling.trajectories.schema import SolverTrajectory, Turn
+
+    solution = tmp_path / "solution"
+    solution.mkdir()
+    (solution / "solve.sh").write_text(
+        "".join(f"# STEP {i}\ntouch s{i}\n" for i in range(1, 6))
+    )
+    task = HarborTask(tmp_path)
+    solver = SolverEndpoint("http://solver.test", "test")
+    ledger = BudgetLedger(tmp_path / "ledger.jsonl", "exp", 1)
+
+    # 1) B1 (filter_only): reuses k=0 confirmed calibration group with zero new rollouts.
+    b1_parsed = validator.parse_task(task).model_copy(update={
+        "validated_3x": True, "sliceable": False, "startable_k": [0], "checked_k": [0],
+    })
+    b1_pool = RewindPool(tmp_path / "b1-pool")
+    b1_entry = b1_pool.admit(task, source="rewind", copy=False)
+    b1_bridge = RolloutBridge(
+        b1_pool, StaircaseTaskPool(), mode="filter_only", settings=Settings(), runner=object(),
+        ledger=ledger, rng=Random(0), step=lambda: 1, journal=tmp_path / "b1-groups.jsonl",
+        base_max_turns=20,
+    )
+    b1_cal_group = [
+        SolverTrajectory(f"b1-cal-{i}", task.task_id, "test",
+                         turns=[Turn("assistant", "ok")], reward=float(i % 2))
+        for i in range(8)
+    ]
+    b1_bridge.add_task(
+        b1_entry.task_id, b1_parsed,
+        CalibrationResult(task_id=b1_parsed.task_id, mode="filter_only", admitted=True,
+                          k_star=0, p0_mean=0.5, probes=[], total_cal_rollouts=8),
+        initial_group=b1_cal_group,
+    )
+    draw_calls = 0
+
+    async def fail_if_called(*args, **kwargs):
+        nonlocal draw_calls
+        draw_calls += 1
+        raise AssertionError("should have reused calibration group without drawing")
+
+    monkeypatch.setattr(rollout_fn, "run_solver", fail_if_called)
+    first_b1 = await b1_bridge.rollout_fn(b1_entry, task, 8, solver)
+    assert draw_calls == 0
+    assert [t.trajectory_id for t in first_b1] == [f"b1-cal-{i}" for i in range(8)]
+
+    # 2) REWIND: reuses k*=2 calibration group with raw rewards, then lazily validates k=3 (fail)
+    # and k=4 (pass) when 2 consecutive low groups require advancing k*.
+    rw_parsed = validator.parse_task(task).model_copy(update={
+        "validated_3x": True, "sliceable": True,
+        "startable_k": [0, 2], "checked_k": [0, 2],
+        "prefix_empty_scores": {0: 0.0, 2: 0.2},
+    })
+    rw_pool = RewindPool(tmp_path / "rw-pool")
+    rw_entry = rw_pool.admit(task, source="rewind", copy=False)
+    lazy_validated = []
+
+    async def lazy_validator(t, p, k):
+        lazy_validated.append(k)
+        # k=3 fails baseline/suffix, k=4 passes with baseline 0.1
+        return (k == 4), (0.6 if k == 3 else 0.1)
+
+    rw_bridge = RolloutBridge(
+        rw_pool, StaircaseTaskPool(), mode="rewind", settings=Settings(), runner=object(),
+        ledger=ledger, rng=Random(0), step=lambda: 1, journal=tmp_path / "rw-groups.jsonl",
+        base_max_turns=20, split_validator=lazy_validator,
+    )
+    rw_cal_group = [
+        SolverTrajectory(f"rw-cal-{i}", task.task_id, "test",
+                         turns=[Turn("assistant", "ok")], reward=0.6 if i % 2 else 0.2)
+        for i in range(8)
+    ]
+    rw_bridge.add_task(
+        rw_entry.task_id, rw_parsed,
+        CalibrationResult(task_id=rw_parsed.task_id, mode="rewind", admitted=True,
+                          k_star=2, p0_mean=0.0, probes=[], total_cal_rollouts=8),
+        initial_group=rw_cal_group,
+    )
+    first_rw = await rw_bridge.rollout_fn(rw_entry, task, 8, solver)
+    assert [t.trajectory_id for t in first_rw] == [f"rw-cal-{i}" for i in range(8)]
+    # Raw rewards preserved (not normalized progress scores).
+    assert [t.reward for t in first_rw] == [0.2, 0.6] * 4
+
+    # Next two groups score raw 0.2 (= baseline 0.2 -> progress 0.0 <= 0.25) -> lazily advances k* to 4.
+    async def low_solve(t, endpoint, *, n, **kwargs):
+        return [SolverTrajectory(f"low-{i}", t.task_id, endpoint.model, reward=0.2) for i in range(n)]
+
+    monkeypatch.setattr(rollout_fn, "run_solver", low_solve)
+    await rw_bridge.rollout_fn(rw_entry, task, 4, solver)
+    assert rw_pool.staircase[rw_entry.task_id].k_star == 2 and lazy_validated == []
+    await rw_bridge.rollout_fn(rw_entry, task, 4, solver)
+    assert lazy_validated == [3, 4]
+    assert rw_pool.staircase[rw_entry.task_id].k_star == 4
+    assert rw_parsed.startable_k == [0, 2, 4] and rw_parsed.checked_k == [0, 2, 3, 4]

@@ -6,6 +6,11 @@ from pathlib import Path
 from autoenvscaling.calibration.solver import run_solver
 from autoenvscaling.pool import ACTIVE, Pool
 from autoenvscaling.rewind.calibration.calibrator import AccountedRunner
+from autoenvscaling.rewind.oracle.validator import (
+    record_split_result,
+    split_records_path,
+    validate_split_k,
+)
 from autoenvscaling.rewind.runner import RewindRunner, split_scripts
 from autoenvscaling.rewind.runtime import append_jsonl
 from autoenvscaling.rewind.schemas import (
@@ -17,6 +22,7 @@ from autoenvscaling.rewind.schemas import (
 from autoenvscaling.rewind.training.prompt_builder import configure_solver, text_hint
 from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
 from autoenvscaling.tasks import HarborTask
+from autoenvscaling.trajectories.schema import SolverTrajectory
 
 
 class RewindPool(Pool):
@@ -66,7 +72,7 @@ class RewindPool(Pool):
 class RolloutBridge:
     def __init__(self, pool: RewindPool, staircase: StaircaseTaskPool, *, mode, settings,
                  runner, ledger, rng, step, journal: Path, base_max_turns: int, binary=False,
-                 neutral=False, condition=None):
+                 neutral=False, condition=None, split_validator=None):
         self.pool, self.staircase, self.mode = pool, staircase, mode
         self.pool.weighted = mode != "filter_only"
         self.settings, self.runner, self.ledger = settings, runner, ledger
@@ -74,30 +80,36 @@ class RolloutBridge:
         self.base_max_turns, self.binary = base_max_turns, binary
         self.neutral = neutral
         self.condition = condition or mode
+        self.split_validator = split_validator
         self.tasks: dict[str, ParsedTask] = {}
+        self.cached_first_groups: dict[str, list[SolverTrajectory]] = {}
 
     def add_task(self, entry_id: str, parsed: ParsedTask, result: CalibrationResult, *,
-                 execution_path: Path | None = None):
+                 execution_path: Path | None = None,
+                 initial_group: list[SolverTrajectory] | None = None):
         if not result.admitted:
             return
         starts = (list(range(max(1, parsed.n_steps))) if self.mode == "text_hint"
-                  else parsed.startable_k if self.mode == "rewind" else [0])
+                  else list(parsed.startable_k) if self.mode == "rewind" else [0])
         self.tasks[entry_id] = parsed
         if execution_path is not None:
             self.pool.execution_paths[entry_id] = execution_path
-        self.pool.staircase.setdefault(entry_id, StaircaseState(
+        state = self.pool.staircase.setdefault(entry_id, StaircaseState(
             task_id=entry_id, n_steps=parsed.n_steps, startable_k=starts,
             k_star=result.k_star, initial_k_star=result.k_star,
         ))
+        if initial_group and not state.history:
+            self.cached_first_groups[entry_id] = list(initial_group)
 
     def _record(self, state, *, phase, k, primary, rewards, effective_timeout,
-                baseline=0.0, progress_rewards=None):
+                baseline=0.0, progress_rewards=None, reused_calibration=False):
         row = {"condition": self.condition, "phase": phase, "step": self.step(), "task_id": state.task_id,
                "n_steps": state.n_steps, "k": k, "k_star": state.k_star,
                "is_primary_k": primary, "valid_group": len(set(rewards)) > 1,
                "effective_timeout_sec": effective_timeout, "rewards": rewards,
                "baseline_score": baseline,
                "progress_rewards": progress_rewards if progress_rewards is not None else rewards,
+               "reused_calibration": reused_calibration,
                "state": state.model_dump()}
         append_jsonl(self.journal, row)
 
@@ -106,6 +118,46 @@ class RolloutBridge:
             return 0.0, rewards
         baseline = self.tasks[task_id].baseline_score(k)
         return baseline, [progress_score(r, baseline) for r in rewards]
+
+    def _has_possible_next_start(self, task_id: str, state: StaircaseState) -> bool:
+        if self.staircase.next_startable(state, state.k_star) is not None:
+            return True
+        if self.mode != "rewind" or task_id not in self.tasks:
+            return False
+        parsed = self.tasks[task_id]
+        return any(k not in parsed.checked_k for k in range(state.k_star + 1, parsed.n_steps))
+
+    async def _ensure_next_startable(self, entry, task: HarborTask, state: StaircaseState) -> int | None:
+        if self.mode != "rewind" or entry.task_id not in self.tasks:
+            return self.staircase.next_startable(state, state.k_star)
+        parsed = self.tasks[entry.task_id]
+        for k in range(state.k_star + 1, parsed.n_steps):
+            if k in parsed.startable_k:
+                state.startable_k = list(parsed.startable_k)
+                return k
+            if k in parsed.checked_k:
+                continue
+            if self.split_validator is not None:
+                passed, baseline = await self.split_validator(task, parsed, k)
+            else:
+                if self.runner is None:
+                    raise RuntimeError("a trial runner is required for lazy split validation")
+                passed, baseline = await validate_split_k(
+                    task, parsed, k, self.settings, self.runner,
+                    ledger=self.ledger, records=split_records_path(task, self.settings),
+                    strict=True,
+                )
+            record_split_result(parsed, k, passed=passed, baseline=baseline)
+            state.startable_k = list(parsed.startable_k)
+            if passed:
+                return k
+        return None
+
+    def _finalize_attempts(self, entry, attempts: list[SolverTrajectory]) -> list[SolverTrajectory]:
+        if self.binary:
+            attempts = [replace(t, reward=float(t.tests_total > 0 and t.tests_passed == t.tests_total))
+                        if t.reward is not None else t for t in attempts]
+        return [replace(trial, task_id=entry.task_id) for trial in attempts]
 
     async def _draw(self, entry, task, n, endpoint, k, *, phase):
         if self.runner is None:
@@ -122,13 +174,27 @@ class RolloutBridge:
                               prefix_b64=prefix, strict=True)
         attempts = await run_solver(task, endpoint, n=n, harbor_env=self.settings.sandbox.harbor_env,
                                     hints=hints, runner=runner)
-        if self.binary:
-            attempts = [replace(t, reward=float(t.tests_total > 0 and t.tests_passed == t.tests_total))
-                        if t.reward is not None else t for t in attempts]
-        return [replace(trial, task_id=entry.task_id) for trial in attempts], endpoint.timeout_sec
+        return self._finalize_attempts(entry, attempts), endpoint.timeout_sec
 
     async def rollout_fn(self, entry, task, n, endpoint):
         state = self.pool.staircase[entry.task_id]
+        cached = self.cached_first_groups.pop(entry.task_id, None)
+        if cached:
+            k = state.k_star
+            reused = self._finalize_attempts(entry, cached[:n])
+            timeout = configure_solver(endpoint, neutral=self.neutral).timeout_sec
+            if len(reused) < n:
+                extra, timeout = await self._draw(entry, task, n - len(reused), endpoint, k, phase="train")
+                attempts = [*reused, *extra]
+            else:
+                attempts = reused
+            rewards = [trial.reward for trial in attempts if trial.reward is not None]
+            baseline, prog_rewards = self._progress_rewards(entry.task_id, k, rewards)
+            self._record(state, phase="train", k=k, primary=True, rewards=rewards,
+                         effective_timeout=timeout, baseline=baseline,
+                         progress_rewards=prog_rewards, reused_calibration=True)
+            return attempts
+
         k, primary = (0, True) if self.mode == "filter_only" else self.staircase.sample_rollout_k(
             state, self.rng
         )
@@ -136,6 +202,12 @@ class RolloutBridge:
         rewards = [trial.reward for trial in attempts if trial.reward is not None]
         baseline, prog_rewards = self._progress_rewards(entry.task_id, k, rewards)
         if prog_rewards and self.mode != "filter_only":
+            mean = sum(prog_rewards) / len(prog_rewards)
+            low_threshold = 1 if self.staircase.cfg.ablation_single_step_staircase else 2
+            if (primary and mean <= 0.25 and state.consecutive_low + 1 >= low_threshold
+                    and not self.staircase.cfg.ablation_fixed_k
+                    and not self.staircase.cfg.ablation_random_k):
+                await self._ensure_next_startable(entry, task, state)
             self.staircase.update_after_group(state, self.step(), k, primary, prog_rewards)
         self._record(state, phase="train", k=k, primary=primary, rewards=rewards,
                      effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards)
@@ -143,19 +215,31 @@ class RolloutBridge:
 
     async def review_fn(self, entry, task, endpoint):
         state = self.pool.staircase[entry.task_id]
-        original_k = state.k_star
         rules = self.settings.calibration
-        attempts, timeout = await self._draw(entry, task, rules.initial_rollouts, endpoint, original_k,
+        k, primary = (0, True) if self.mode == "filter_only" else self.staircase.sample_rollout_k(
+            state, self.rng
+        )
+        attempts, timeout = await self._draw(entry, task, rules.initial_rollouts, endpoint, k,
                                              phase="calibrate")
         rewards = [trial.reward for trial in attempts if trial.reward is not None]
-        baseline, prog_rewards = self._progress_rewards(entry.task_id, original_k, rewards)
+        baseline, prog_rewards = self._progress_rewards(entry.task_id, k, rewards)
         if prog_rewards and self.mode != "filter_only":
             mean = sum(prog_rewards) / len(prog_rewards)
-            if ((mean > rules.band_high and original_k > 0)
-                    or (mean < rules.band_low and self.staircase.next_startable(state, original_k)
-                        is not None)):
+            if not primary:
                 self.pool.protected_review.add(entry.task_id)
-            self.staircase.update_after_group(state, self.step(), original_k, True, prog_rewards)
-        self._record(state, phase="review", k=original_k, primary=True, rewards=rewards,
+            else:
+                low_threshold = 1 if self.staircase.cfg.ablation_single_step_staircase else 2
+                has_next = False
+                if mean <= rules.band_low:
+                    if (state.consecutive_low + 1 >= low_threshold
+                            and not self.staircase.cfg.ablation_fixed_k
+                            and not self.staircase.cfg.ablation_random_k):
+                        has_next = (await self._ensure_next_startable(entry, task, state)) is not None
+                    else:
+                        has_next = self._has_possible_next_start(entry.task_id, state)
+                if (mean >= rules.band_high and k > 0) or (mean <= rules.band_low and has_next):
+                    self.pool.protected_review.add(entry.task_id)
+            self.staircase.update_after_group(state, self.step(), k, primary, prog_rewards)
+        self._record(state, phase="review", k=k, primary=primary, rewards=rewards,
                      effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards)
         return attempts

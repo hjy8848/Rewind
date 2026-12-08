@@ -78,6 +78,7 @@ class ParsedTask(JsonRecord):
     validated_3x: bool = False
     empty_sol_score: Reward = 0.0
     prefix_empty_scores: dict[NonNegativeInt, Reward] = Field(default_factory=dict)
+    checked_k: list[NonNegativeInt] = Field(default_factory=list)
 
     @field_validator("prefix_empty_scores", mode="before")
     @classmethod
@@ -98,6 +99,8 @@ class ParsedTask(JsonRecord):
         if any(step.index != index for index, step in enumerate(self.steps, start=1)):
             raise ValueError("step indexes must be consecutive and begin at 1")
         _validate_startable(self.n_steps, self.startable_k)
+        self.checked_k = sorted(set(self.checked_k) | set(self.startable_k))
+        _validate_startable(self.n_steps, self.checked_k)
         if self.sliceable != (self.n_steps >= 3 and len(self.startable_k) > 1):
             raise ValueError("sliceable requires at least three steps and a positive startable k")
         return self
@@ -152,6 +155,8 @@ class StaircaseState(JsonRecord):
     initial_k_star: NonNegativeInt
     consecutive_high: NonNegativeInt = 0
     consecutive_low: NonNegativeInt = 0
+    pending_probe_k: NonNegativeInt | None = None
+    rewind_cooldown: NonNegativeInt = 0
     mastered_zero: bool = False
     sampling_weight: NonNegativeFloat = 1.0
     history: list[StaircaseGroup] = Field(default_factory=list)
@@ -161,6 +166,8 @@ class StaircaseState(JsonRecord):
         _validate_startable(self.n_steps, self.startable_k)
         if self.k_star not in self.startable_k or self.initial_k_star not in self.startable_k:
             raise ValueError("k_star and initial_k_star must be in startable_k")
+        if self.pending_probe_k is not None and self.pending_probe_k not in self.startable_k:
+            raise ValueError("pending_probe_k must be in startable_k")
         return self
 
 
