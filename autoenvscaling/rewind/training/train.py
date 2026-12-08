@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import os
 import tomllib
 from dataclasses import replace
 from pathlib import Path
@@ -292,6 +293,12 @@ async def run(args, config):
     settings.sandbox.harbor_env = config["sandbox"]["harbor_env"]
     settings.sandbox.proposer_timeout_s = proposer_cfg.timeout_s
     settings.calibration.max_revisions = proposer_cfg.max_revisions
+    heldout_src = (
+        (config.get("validation") or {}).get("heldout_dataset")
+        or os.environ.get("AES_VALIDATION_HELDOUT_DATASET")
+    )
+    if heldout_src:
+        settings.validation.heldout_dataset = str(heldout_src)
     offline = settings.sandbox.harbor_env == "singularity"
     if offline:
         require_loopback_network("Singularity training must run inside the isolated Harbor worker")

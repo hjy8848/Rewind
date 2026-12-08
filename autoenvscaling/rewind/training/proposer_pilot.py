@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import tomllib
 from pathlib import Path
 from random import Random
@@ -140,6 +141,12 @@ async def run_pilot(args) -> dict:
     settings.sandbox.harbor_env = config["sandbox"]["harbor_env"]
     settings.sandbox.proposer_timeout_s = proposer_cfg.timeout_s
     settings.calibration.max_revisions = proposer_cfg.max_revisions
+    heldout_src = (
+        (config.get("validation") or {}).get("heldout_dataset")
+        or os.environ.get("AES_VALIDATION_HELDOUT_DATASET")
+    )
+    if heldout_src:
+        settings.validation.heldout_dataset = str(heldout_src)
 
     args.out.mkdir(parents=True, exist_ok=True)
     held_out, _ = load_holdout(args.holdout)
