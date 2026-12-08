@@ -1,0 +1,15 @@
+# B1 proposer pilot configuration: solver self-test tool ON (max 2 calls/episode, n<=4, GPU budgeted).
+[calibrator]
+mode = "filter_only"
+
+[proposer]
+persist_state = false
+disable_solver_tool = false
+solver_tool_max_calls = 2
+solver_tool_max_n = 4
+disable_web_tools = true
+timeout_s = 2700
+max_revisions = 1
+max_turns = 40
+summarize_rollouts = true
+summary_tail_turns = 4

@@ -11,7 +11,10 @@ from random import Random
 from autoenvscaling.calibration.solver import SolverEndpoint
 from autoenvscaling.config import Settings
 from autoenvscaling.rewind.calibration.calibrator import calibrate
-from autoenvscaling.rewind.evaluation.heldout_runner import load_holdout
+from autoenvscaling.rewind.evaluation.heldout_runner import (
+    configure_heldout_contamination,
+    load_holdout,
+)
 from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind.oracle.validator import split_records_path
 from autoenvscaling.rewind.runner import BoundedRunner, offline_harbor
@@ -253,6 +256,15 @@ async def run(args, config):
     args.out.mkdir(parents=True, exist_ok=True)
     tasks = prepared_tasks(args.prepared_tasks, args.holdout)
     held_out, holdout_digest = load_holdout(args.holdout)
+    holdout_dataset = getattr(args, "holdout_dataset", None)
+    holdout_meta = json.loads(args.holdout.read_bytes())
+    if holdout_dataset is not None or holdout_meta.get("dataset_dir"):
+        configure_heldout_contamination(
+            settings,
+            holdout=args.holdout,
+            dataset_dirs=[holdout_dataset] if holdout_dataset is not None else [],
+            dest_dir=args.out / "contamination" / "frozen-holdout",
+        )
     base_turns = config.get("harness", {}).get("base_max_turns", 40)
     neutral = config.get("harness", {}).get("use_neutral_prompt", False)
     tools = json.loads(args.solver_tools.read_text(encoding="utf-8"))
@@ -298,6 +310,7 @@ async def run(args, config):
     proposer_model = config.get("models", {}).get("proposer_model", "")
     mode_config = FRONTIER if proposer_model else STATIC
     pool = RewindPool.load(args.out / "pool", capacity=config.get("pool_capacity", len(tasks)))
+    pool.held_out = set(held_out)
     loop = BudgetedLoop(settings, LoopConfig(
         mode=mode_config, train_proposer=False, total_solver_steps=args.dry_run_steps or args.steps,
         proposer_model=proposer_model,
@@ -353,6 +366,7 @@ def main(argv=None):
     cli.add_argument("--ablation", type=Path)
     cli.add_argument("--prepared-tasks", required=True, type=Path)
     cli.add_argument("--holdout", required=True, type=Path)
+    cli.add_argument("--holdout-dataset", type=Path)
     cli.add_argument("--out", required=True, type=Path)
     cli.add_argument("--solver-prompt", required=True, type=Path)
     cli.add_argument("--proposer-prompt", required=True, type=Path)

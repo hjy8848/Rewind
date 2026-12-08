@@ -47,10 +47,10 @@ async def test_split_uses_two_execs_and_keeps_prefix_output_on_host(tmp_path):
     agent = OracleSplitAgent(logs_dir=logs, mode="suffix", k=1,
                              prefix_b64=prefix, suffix_b64=suffix, strict_anti_cheat_check=True)
     await agent.run("visible instruction", Environment(), None)
-    assert len(calls) == 3
-    assert f"echo {prefix} |" in calls[0]["command"]
-    assert "HISTFILE" in calls[0]["command"] and calls[0]["timeout_sec"] == 120
-    assert f"echo {suffix} |" in calls[2]["command"]
+    assert len(calls) == 5
+    assert f"echo {prefix} |" in calls[1]["command"]
+    assert "HISTFILE" in calls[1]["command"] and calls[1]["timeout_sec"] == 120
+    assert f"echo {suffix} |" in calls[4]["command"]
     assert all(call["user"] is None for call in calls)
     assert not list(logs.iterdir())
     diagnostics = tmp_path / "rewind"

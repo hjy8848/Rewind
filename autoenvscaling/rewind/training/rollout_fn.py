@@ -32,6 +32,21 @@ class RewindPool(Pool):
         self.protected_review: set[str] = set()
         self.weighted = True
         self.execution_paths: dict[str, Path] = {}
+        self.held_out: set[str] = set()
+
+    def admit(self, task, *args, **kwargs):
+        if task.task_id in self.held_out:
+            raise ValueError(f"held-out task {task.task_id} cannot enter the training pool")
+        return super().admit(task, *args, **kwargs)
+
+    def active(self):
+        entries = super().active()
+        if not self.held_out:
+            return entries
+        return [
+            entry for entry in entries
+            if entry.task_id not in self.held_out and Path(entry.task_dir).name not in self.held_out
+        ]
 
     def task(self, entry):
         if entry.task_id in self.execution_paths:

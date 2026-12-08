@@ -1,0 +1,13 @@
+# B1 proposer pilot configuration: solver self-test tool OFF.
+[calibrator]
+mode = "filter_only"
+
+[proposer]
+persist_state = false
+disable_solver_tool = true
+disable_web_tools = true
+timeout_s = 2700
+max_revisions = 1
+max_turns = 40
+summarize_rollouts = true
+summary_tail_turns = 4

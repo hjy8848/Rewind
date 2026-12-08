@@ -3,10 +3,13 @@
 from harbor.agents.nop import NopAgent
 
 from autoenvscaling.rewind.agents.prefix_pi import (
+    TestIntegrityError,
     WorkspaceArtifactError,
     check_workspace,
     diagnostics_dir,
     execute_script,
+    snapshot_test_integrity,
+    verify_test_integrity,
 )
 
 
@@ -18,8 +21,11 @@ class OracleSplitAgent(NopAgent):
     def __init__(self, *args, mode, k, prefix_b64, suffix_b64="", prefix_timeout_sec=120,
                  strict_anti_cheat_check=False, **kwargs):
         super().__init__(*args, **kwargs)
-        if mode != "suffix" or k < 1 or not prefix_b64 or not suffix_b64:
-            raise ValueError("oracle split requires suffix mode and nonempty prefix and suffix")
+        if mode not in ("prefix", "suffix") or k < 1 or not prefix_b64:
+            raise ValueError("oracle split requires prefix or suffix mode with k >= 1 and nonempty prefix")
+        if mode == "suffix" and not suffix_b64:
+            raise ValueError("oracle split suffix mode requires nonempty suffix")
+        self.mode = mode
         self.prefix = prefix_b64
         self.suffix = suffix_b64
         self.timeout = prefix_timeout_sec
@@ -27,7 +33,13 @@ class OracleSplitAgent(NopAgent):
 
     async def run(self, instruction, environment, context):
         diagnostics = diagnostics_dir(self.logs_dir)
+        before_tests = await snapshot_test_integrity(environment, self.timeout)
         if not await execute_script(environment, self.prefix, diagnostics, "prefix", self.timeout):
+            return
+        try:
+            await verify_test_integrity(environment, before_tests, self.timeout)
+        except TestIntegrityError:
+            (diagnostics / "rewind-test-integrity-failed").touch()
             return
         if self.strict:
             try:
@@ -36,4 +48,5 @@ class OracleSplitAgent(NopAgent):
                 return
             (diagnostics / "rewind-workspace-clean").touch()
         (diagnostics / "rewind-prefix-ok").touch()
-        await execute_script(environment, self.suffix, diagnostics, "suffix", self.timeout)
+        if self.mode == "suffix":
+            await execute_script(environment, self.suffix, diagnostics, "suffix", self.timeout)

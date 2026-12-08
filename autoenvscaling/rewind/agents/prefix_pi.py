@@ -28,6 +28,55 @@ class WorkspaceArtifactError(RuntimeError):
     """The workspace failed the oracle artifact check."""
 
 
+class TestIntegrityError(WorkspaceArtifactError):
+    """A prefix modified tests/ or test dependency files."""
+
+
+_TEST_INTEGRITY_CMD = r'''python3 - <<'PY'
+import hashlib, pathlib
+
+def digest_file(p: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+lines = []
+for root_str in ("/tests", "tests"):
+    root = pathlib.Path(root_str)
+    if not root.exists():
+        lines.append(f"ABSENT:{root_str}")
+        continue
+    if root.is_file():
+        lines.append(f"FILE:{root_str}:{digest_file(root)}")
+        continue
+    files = sorted(p for p in root.rglob("*") if p.is_file() or p.is_symlink())
+    lines.append(f"DIR:{root_str}:{len(files)}")
+    for p in files:
+        if p.is_symlink():
+            lines.append(f"LINK:{p}:{p.readlink()}")
+        else:
+            lines.append(f"FILE:{p}:{digest_file(p)}")
+
+patterns = (
+    "conftest.py", "pytest.ini", "test.sh",
+    "requirements-test*.txt", "requirements_test*.txt",
+    "test-requirements*.txt", "tests-requirements*.txt",
+    "test_*.py", "*_test.py", "*.test.js", "*.test.ts", "*.spec.js", "*.spec.ts",
+)
+cwd = pathlib.Path(".")
+seen = set()
+for pat in patterns:
+    for p in sorted(cwd.rglob(pat)):
+        if p.is_file() and p not in seen:
+            seen.add(p)
+            lines.append(f"DEP:{p.as_posix()}:{digest_file(p)}")
+
+print("\n".join(lines))
+PY'''
+
+
 def diagnostics_dir(agent_logs: Path) -> Path:
     directory = agent_logs.parent / "rewind"
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -66,6 +115,21 @@ async def check_workspace(environment, timeout: int) -> None:
     result = await exec_as_trial_agent(environment, command=_CHECK, timeout_sec=timeout)
     if result.return_code != 0:
         raise WorkspaceArtifactError("REWIND workspace did not pass the oracle artifact check")
+
+
+async def snapshot_test_integrity(environment, timeout: int) -> str:
+    """Capture SHA-256 hashes of /tests, ./tests, and pre-existing test dependency files."""
+    result = await exec_as_trial_agent(environment, command=_TEST_INTEGRITY_CMD, timeout_sec=timeout)
+    if result.return_code != 0:
+        raise RewindEnvironmentError("REWIND test integrity snapshot failed")
+    return (result.stdout or "").strip()
+
+
+async def verify_test_integrity(environment, before: str, timeout: int) -> None:
+    """Verify tests/ and test dependency files were not modified by prefix execution."""
+    after = await snapshot_test_integrity(environment, timeout)
+    if after != before:
+        raise TestIntegrityError("REWIND prefix modified tests/ or test dependency files")
 
 
 class _PrefixMixin:

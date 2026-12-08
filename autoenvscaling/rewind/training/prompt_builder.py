@@ -10,8 +10,8 @@ from autoenvscaling.rewind.schemas import ParsedTask
 from autoenvscaling.trajectories.export import ChatFormat
 
 ORACLE_MILESTONES = (
-    "Write solution/solve.sh with 3–10 numbered '# STEP N: title' milestone comments. "
-    "Use complete shell command boundaries and leave observable filesystem progress at each milestone."
+    "Write solution/solve.sh with numbered '# STEP N: title' milestone comments "
+    "at complete shell command boundaries, leaving observable filesystem progress at each milestone."
 )
 NEUTRAL_PROMPT = "The workspace may already contain some progress. Inspect its current state first."
 
