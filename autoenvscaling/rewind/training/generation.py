@@ -6,7 +6,7 @@ import json
 import os
 import shlex
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from time import time
 
@@ -31,6 +31,11 @@ from autoenvscaling.rewind.runtime import (
 )
 from autoenvscaling.rewind.schemas import BudgetEvent, progress_score
 from autoenvscaling.rewind.training import solver_tool_guard
+from autoenvscaling.rewind.training.docker_task_service import (
+    ENV_DOCKER_NETWORK,
+    DockerTaskService,
+    resolve_service_hosts,
+)
 from autoenvscaling.rewind.training.prompt_builder import configure_solver, shared_proposer_prompt
 from autoenvscaling.rewind.training.solver_tool_guard import (
     ENV_LOG_PATH,
@@ -39,6 +44,7 @@ from autoenvscaling.rewind.training.solver_tool_guard import (
     USAGE_LOG,
     record_solver_tool_budget,
 )
+from autoenvscaling.sandbox.docker_backend import DockerBackend
 from autoenvscaling.trajectories.schema import ProposerTrajectory
 from autoenvscaling.validation.admission import validate
 
@@ -186,6 +192,18 @@ def summarize_workspace_rollouts(
     return count
 
 
+class NetworkedDockerBackend(DockerBackend):
+    """DockerBackend subclass that attaches containers to an explicit bridge network."""
+
+    def __init__(self, *, network: str, **kwargs):
+        self.network = network
+        super().__init__(**kwargs)
+
+    def run_argv(self, spec, name):
+        argv, client_env = super().run_argv(spec, name)
+        return [argv[0], argv[1], "--network", self.network, *argv[2:]], client_env
+
+
 class SharedEpisodeRunner(EpisodeRunner):
     def __init__(
         self,
@@ -193,15 +211,31 @@ class SharedEpisodeRunner(EpisodeRunner):
         *,
         proposer_cfg: ProposerStreamlineConfig | None = None,
         rewind_admission: bool = False,
+        solver_endpoint=None,
+        enable_docker_task_service: bool | None = None,
         **kwargs,
     ):
         self.proposer_cfg = proposer_cfg or ProposerStreamlineConfig()
         self.rewind_admission = rewind_admission
-        kwargs["host_env"] = filtered_proposer_env(kwargs.get("host_env"), self.proposer_cfg)
+        self.solver_endpoint = solver_endpoint
+        self._docker_task_service_url: str | None = None
+        host_env = filtered_proposer_env(kwargs.get("host_env"), self.proposer_cfg)
+        kwargs["host_env"] = host_env
+        if kwargs.get("backend") is None and settings.sandbox.backend == "docker":
+            network = (host_env.get(ENV_DOCKER_NETWORK) or "").strip()
+            if network:
+                kwargs["backend"] = NetworkedDockerBackend(network=network, host_env=host_env)
+        self._enable_docker_task_service = (
+            settings.sandbox.backend == "docker"
+            if enable_docker_task_service is None
+            else enable_docker_task_service
+        )
         super().__init__(settings, **kwargs)
 
     def tool_env(self):
         env = super().tool_env()
+        if self._docker_task_service_url:
+            env["AES_APPTAINER_TASK_SERVICE"] = self._docker_task_service_url
         if not self.proposer_cfg.disable_solver_tool:
             env.update({
                 ENV_MAX_CALLS: str(self.proposer_cfg.solver_tool_max_calls),
@@ -209,6 +243,31 @@ class SharedEpisodeRunner(EpisodeRunner):
                 ENV_LOG_PATH: self.layout.ws(ws.LOGS, "solver_model", USAGE_LOG),
             })
         return env
+
+    async def run(self, assignment, **kwargs):
+        if (
+            self._enable_docker_task_service
+            and not self.host_env.get("AES_APPTAINER_TASK_SERVICE")
+            and kwargs.get("out_dir") is not None
+        ):
+            bind_host, advertise_host = resolve_service_hosts(self.host_env)
+            solver = None
+            if not self.proposer_cfg.disable_solver_tool and self.solver_endpoint is not None:
+                solver = replace(self.solver_endpoint, public_network=True)
+            service = DockerTaskService(
+                Path(kwargs["out_dir"]) / "docker_task_service",
+                self.settings,
+                solver=solver,
+                bind_host=bind_host,
+                advertise_host=advertise_host,
+            )
+            async with service:
+                self._docker_task_service_url = service.endpoint
+                try:
+                    return await super().run(assignment, **kwargs)
+                finally:
+                    self._docker_task_service_url = None
+        return await super().run(assignment, **kwargs)
 
     async def _stage(self, sandbox, *args, **kwargs):
         await super()._stage(sandbox, *args, **kwargs)
@@ -362,7 +421,7 @@ def generation_factory(
             with bridge.ledger.measure("propose"):
                 trajectory = await SharedEpisodeRunner(
                     kwargs.pop("settings"), proposer_cfg=cfg, rewind_admission=bridge.mode == "rewind",
-                    host_env=host_env,
+                    solver_endpoint=endpoint, host_env=host_env,
                 ).run(assignment, **kwargs)
             usage = trajectory.usage
             bridge.ledger.record(BudgetEvent(
@@ -459,6 +518,7 @@ def generation_factory(
             pool=bridge.pool, episode_fn=episode, validate_fn=shared_validation,
             calibrate_fn=admission, workspace_fn=workspace_builder,
             persist_state=cfg.persist_state, record_generated=record_generated,
+            max_concurrent_chains=concurrency,
         )
 
     return factory

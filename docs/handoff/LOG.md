@@ -17,3 +17,15 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Chosen seed dataset: `LiteCoder-Terminal-RL` (freeze `k=0` mean `< 0.25` as holdout; sample 10 shared parent tasks with `seed 0`).
 - **Next step**:
   - Unblock Docker networking on `a3` (restore `docker0` if host permits, or configure network mode), build default Proposer image, prepare LiteCoder holdout + 10 parent tasks, and run the 10+10 B1 proposer pilot (`pilot_b1_solver_off.toml` vs `pilot_b1_solver_on.toml`).
+
+---
+
+## 2026-12-08 19:40 — Gemini (`DockerTaskService` + `a3` prep complete)
+- **What changed**:
+  - Added host-side `DockerTaskService` (`autoenvscaling/rewind/training/docker_task_service.py`) and wired it into `SharedEpisodeRunner` (`generation.py`) alongside `NetworkedDockerBackend` (`REWIND_DOCKER_NETWORK`) and `max_concurrent_chains=concurrency`.
+  - Inside Docker proposer containers, `aes-validate` and `solver_model` now route via `AES_APPTAINER_TASK_SERVICE=http://<rewind-net-gateway>:<port>` to the host Docker daemon without needing Docker CLI or `/var/run/docker.sock` inside the container.
+- **On `a3` (already completed)**:
+  - Built `ghcr.io/msr-orchard/autoenvscaling-proposer:latest` and `litecoder-base:latest` (with Node 22 + Pi 0.80.6).
+  - Validated 22 LiteCoder tasks and completed 22-task `k=0` scan with `dashscope/qwen3.5-35b-a3b`: 12 `< 0.25` frozen in `/root/hejingyu/runs/litecoder-k0-scan/holdout.json`, 10 `>= 0.25` exported in `/root/hejingyu/runs/litecoder-k0-scan/prepared_tasks_10.jsonl` (0 overlap).
+- **Next step**:
+  - Sync this commit to `a3`, verify `aes-validate` + `solver_model` work from inside a Proposer container via `DockerTaskService`, and launch the 10+10 B1 proposer pilot (`pilot_b1_solver_off.toml` vs `pilot_b1_solver_on.toml`) with `DeepSeek-V4.1-Flash` + `dashscope/qwen3.5-35b-a3b`.

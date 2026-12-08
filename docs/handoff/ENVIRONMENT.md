@@ -7,14 +7,22 @@ Shared operational notes across agents. **Never commit API keys or secrets here.
 - **OS / Python**: Ubuntu 18.04 (glibc 2.27), `.venv` at `/root/hejingyu/Rewind/.venv` (Python 3.12.11), Harbor `0.23.0`.
 - **Secrets / Env**: `/root/hejingyu/Rewind/.env` (`chmod 600`, gitignored). Load with `set -a && source /root/hejingyu/Rewind/.env && set +a`. Never print values.
 - **Docker networking quirk (IMPORTANT)**:
-  - `a3` currently has **no `docker0` default bridge**.
-  - `docker build` fails on default network → use `docker build --network=host`.
-  - Harbor solver trials use `docker compose` (creates project-scoped networks), so Harbor solver runs work even without `docker0`.
-  - Upstream `DockerSandbox` (used by Proposer episodes) invokes `docker run` with the default `bridge` (`docker0`) → fails until `docker0` is restored on `a3` or network mode is configured.
+  - `a3` currently has **no `docker0` default bridge** (14 other users' containers are running with `live-restore: false`, so do **NOT** restart `dockerd`).
+  - Dedicated bridge `rewind-net` is created on `a3`. Always export `REWIND_DOCKER_NETWORK=rewind-net` and `DOCKER_CONFIG=/root/hejingyu/.docker`.
+  - `SharedEpisodeRunner` uses `NetworkedDockerBackend` (`--network rewind-net`) AND starts a host-side `DockerTaskService` (`autoenvscaling/rewind/training/docker_task_service.py`) bound to `rewind-net`'s gateway IP, injecting `AES_APPTAINER_TASK_SERVICE=http://<gw>:<port>` so both `aes-validate` and `solver_model` inside Docker proposer containers execute real Harbor trials on the host without exposing `/var/run/docker.sock`.
+  - `a3`'s `.venv` `harbor/environments/docker/docker-compose-build.yaml` is configured to reuse external `rewind-net` (prevents exhausting Docker's IPv4 subnet pool) and `build: network: host`.
   - `docker compose v2.29.7` is installed at `/root/hejingyu/.docker/cli-plugins/docker-compose`.
 - **Prebuilt images on `a3`**:
-  - `rewind-py312-pi:latest` is built with `@earendil-works/pi-coding-agent@0.80.6` (note: older `@mariozechner/pi-coding-agent@0.73.1` failed to expand `$OPENAI_API_KEY`).
-  - Default Proposer image has **not** yet been built on `a3`.
+  - `ghcr.io/msr-orchard/autoenvscaling-proposer:latest` (2.11 GB, built with `pi 0.80.6`, `harbor 0.23.0`, pinned `create-task` skill, `solver_model`).
+  - `litecoder-base:latest` (`ubuntu:24.04` + `uv` + `/opt/openhands-venv` + `node v22.19.0` + `pi 0.80.6`).
+  - `python:3.12-slim` (tagged from `public.ecr.aws/docker/library/python:3.12-slim`), `ubuntu:24.04`, `rewind-py312-pi:latest`.
+- **Model IDs on `a3` LiteLLM gateway (`http://a3.zjureal.com:18010/v1`)**:
+  - `dashscope/qwen3-30b-a3b` returns HTTP 404 (stale alias). Use **`dashscope/qwen3.5-35b-a3b`** (verified HTTP 200 via wildcard route) for Solver, and **`DeepSeek-V4.1-Flash`** for Proposer.
+  - Harbor Docker backend requires `SolverEndpoint.public_network = True` (`network_mode='allowlist'` is unsupported by Docker).
+- **LiteCoder pilot artifacts on `a3`**:
+  - Staged tasks: `/root/hejingyu/datasets/litecoder-staged-fast`
+  - 22 validated tasks: `/root/hejingyu/runs/litecoder-validate-fast/validated.jsonl`
+  - `k=0` scan (`dashscope/qwen3.5-35b-a3b`): `/root/hejingyu/runs/litecoder-k0-scan/k0_scan.jsonl` (12 hard `< 0.25` frozen in `holdout.json`, 10 shared parents `>= 0.25` in `prepared_tasks_10.jsonl`, 0 overlap).
 - **Rust / `litellm` build note**:
   - Ubuntu 18.04 lacks prebuilt wheels for some `litellm>=1.92.0` deps; isolated Rust toolchain is installed at `/root/hejingyu/{.rustup,.cargo}` (built with Tsinghua crates mirror and `CARGO_PROFILE_RELEASE_LTO=off`).
 - **GitHub connectivity**:

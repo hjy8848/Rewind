@@ -562,3 +562,51 @@ def test_pilot_configs_solver_tool_guard_and_summary(tmp_path):
     assert report["timeout_rate"] == pytest.approx(0.5)
     assert report["api_cost_usd"]["total"] == pytest.approx(0.75)
     assert report["solver_tool"]["calls"] == 2
+
+
+async def test_docker_task_service_serves_validate_and_solve_and_networked_backend(tmp_path, monkeypatch):
+    import asyncio
+
+    from autoenvscaling.calibration.solver import SolverEndpoint
+    from autoenvscaling.results import CheckResult, ValidationReport
+    from autoenvscaling.rewind.training import docker_task_service as dts
+    from autoenvscaling.rewind.training.generation import NetworkedDockerBackend
+    from autoenvscaling.sandbox.base import SandboxSpec
+    from autoenvscaling.sandbox.task_service import request_trial
+    from autoenvscaling.trajectories.schema import SolverTrajectory
+
+    # 1) NetworkedDockerBackend injects --network right after `docker run`.
+    backend = NetworkedDockerBackend(network="rewind-net", docker="docker", host_env={})
+    argv, _ = backend.run_argv(SandboxSpec(image="img:latest"), "ctr-1")
+    assert argv[1:4] == ["run", "--network", "rewind-net"]
+
+    # 2) DockerTaskService serves both /tools/validate and /tools/solve over HTTP.
+    task = _make_task(tmp_path / "src", "demo-task", "Solve it.", "# STEP 1\necho ok\n")
+
+    async def fake_validate(t, settings, *, checks, runner):
+        return ValidationReport(t.task_id, [CheckResult("reference_solution", True, "ok", {"reward": 1.0})])
+
+    async def fake_run_solver(t, solver, *, n, harbor_env, hints, runner):
+        assert harbor_env == "docker" and n == 2
+        return [
+            SolverTrajectory(f"tr-{i}", t.task_id, solver.model, reward=float(i % 2))
+            for i in range(n)
+        ]
+
+    monkeypatch.setattr(dts, "validate", fake_validate)
+    monkeypatch.setattr(dts, "run_solver", fake_run_solver)
+
+    solver = SolverEndpoint("http://solver.test/v1", "dashscope/qwen3.5-35b-a3b", public_network=True)
+    service = dts.DockerTaskService(
+        tmp_path / "svc", Settings(work_dir=tmp_path),
+        solver=solver, bind_host="127.0.0.1", advertise_host="127.0.0.1",
+        runner_factory=lambda jobs_dir: object(),
+    )
+    async with service:
+        val_resp = await asyncio.to_thread(request_trial, service.endpoint, task.path, kind="validate")
+        assert val_resp["passed"] is True
+        assert val_resp["checks"][0]["name"] == "reference_solution"
+
+        solve_resp = await asyncio.to_thread(request_trial, service.endpoint, task.path, kind="solve", n=2)
+        assert solve_resp["attempts_with_reward"] == 2
+        assert solve_resp["rewards"] == [0.0, 1.0]
