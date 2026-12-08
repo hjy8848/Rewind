@@ -56,6 +56,7 @@ export function App() {
     try {
       const data = await api.getOverview(id);
       setOverview(data);
+      setError(null);
       setTaskId((prev) => {
         if (prev && data.tasks.some((t) => t.task_id === prev)) return prev;
         const preferred =
@@ -77,6 +78,7 @@ export function App() {
     try {
       const detail = await api.getTask(rId, tId);
       setTaskDetail(detail);
+      setError(null);
       setSelectedTraceId((prev) =>
         prev && detail.traces.some((tr) => tr.trace_id === prev)
           ? prev
@@ -191,7 +193,13 @@ export function App() {
 
           <select
             value={runId}
-            onChange={(e) => setRunId(e.target.value)}
+            onChange={(e) => {
+              setRunId(e.target.value);
+              setTaskId('');
+              setTaskDetail(null);
+              setSelectedTraceId(null);
+              setError(null);
+            }}
             aria-label="Select run"
             className="rounded-md border border-white/[0.08] bg-[#13141a] px-2.5 py-1 font-mono text-[12px] text-zinc-200 focus:border-indigo-500/50 focus:outline-none"
           >
