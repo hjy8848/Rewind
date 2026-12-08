@@ -258,6 +258,8 @@ class SharedEpisodeRunner(EpisodeRunner):
                 Path(kwargs["out_dir"]) / "docker_task_service",
                 self.settings,
                 solver=solver,
+                max_solve_calls=self.proposer_cfg.solver_tool_max_calls,
+                max_solve_n=self.proposer_cfg.solver_tool_max_n,
                 bind_host=bind_host,
                 advertise_host=advertise_host,
             )

@@ -9,6 +9,13 @@ We are adding REWIND (oracle start-state calibration) as the subpackage `autoenv
 - Run `pytest -q` before reporting; upstream tests must keep passing.
 - Report in the format of spec section 6, item 5.
 
+## Research simplicity principle
+
+This is an ICML research experiment codebase, **not** a multi-tenant production service.
+
+- **Keep guards that protect scientific validity**: TB 2.1 / frozen holdout leak prevention, B1 vs REWIND experimental parity, prefix baseline $e_k$ anti-freeloading, and paired bootstrap CI.
+- **Avoid speculative security / over-engineering**: Do **not** add bearer-token auth between your own container and localhost, Dockerfile security AST scanners, adversarial threat modeling of the LLM proposer, or unnecessary abstraction layers unless explicitly requested. Prioritize simple, readable code and getting real experimental numbers fast.
+
 ## Cross-agent handoff (`docs/handoff/`)
 
 Multiple agents (e.g., Gemini/Antigravity, Codex) collaborate on this repository. To avoid losing machine-specific or operational context across sessions:

@@ -67,6 +67,8 @@ class DockerTaskService:
         settings: Settings,
         *,
         solver: SolverEndpoint | None = None,
+        max_solve_calls: int | None = None,
+        max_solve_n: int = 8,
         bind_host: str = "127.0.0.1",
         advertise_host: str | None = None,
         port: int = 0,
@@ -77,6 +79,9 @@ class DockerTaskService:
         self._root.mkdir(parents=True, exist_ok=True)
         self._settings = settings
         self._solver = solver
+        self._max_solve_calls = max_solve_calls
+        self._max_solve_n = max_solve_n
+        self._solve_calls = 0
         self._bind_host = bind_host
         self._advertise_host = advertise_host or bind_host
         self._port = port
@@ -112,16 +117,24 @@ class DockerTaskService:
         return web.json_response(report)
 
     async def handle_solve(self, request: web.Request) -> web.Response:
+        if self._solver is None:
+            return web.json_response({"error": "solver_model is disabled"}, status=403)
         try:
             attempts = int(request.query.get("n", "1"))
         except ValueError as exc:
             raise web.HTTPBadRequest(text="n must be an integer") from exc
-        if not 1 <= attempts <= 8:
-            raise web.HTTPBadRequest(text="n must be between 1 and 8")
+        if not 1 <= attempts <= self._max_solve_n:
+            raise web.HTTPBadRequest(text=f"n must be between 1 and {self._max_solve_n}")
+        if self._max_solve_calls is not None and self._solve_calls >= self._max_solve_calls:
+            return web.json_response(
+                {"error": f"solver_model call limit reached ({self._solve_calls}/{self._max_solve_calls})"},
+                status=429,
+            )
         if self._lock.locked():
             raise web.HTTPTooManyRequests(text="a child trial is already running")
         body = await request.read()
         async with self._lock:
+            self._solve_calls += 1
             report = await self.run_solve(body, n=attempts, hints=request.query.get("hints"))
         return web.json_response(report)
 

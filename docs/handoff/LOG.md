@@ -29,3 +29,12 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Validated 22 LiteCoder tasks and completed 22-task `k=0` scan with `dashscope/qwen3.5-35b-a3b`: 12 `< 0.25` frozen in `/root/hejingyu/runs/litecoder-k0-scan/holdout.json`, 10 `>= 0.25` exported in `/root/hejingyu/runs/litecoder-k0-scan/prepared_tasks_10.jsonl` (0 overlap).
 - **Next step**:
   - Sync this commit to `a3`, verify `aes-validate` + `solver_model` work from inside a Proposer container via `DockerTaskService`, and launch the 10+10 B1 proposer pilot (`pilot_b1_solver_off.toml` vs `pilot_b1_solver_on.toml`) with `DeepSeek-V4.1-Flash` + `dashscope/qwen3.5-35b-a3b`.
+
+---
+
+## 2026-12-08 19:52 — Gemini (Research simplicity rule + minimal server-side cap)
+- **What changed**:
+  - Added "Research simplicity principle" to `AGENTS.md`: prioritize clean, minimal research code and fast experimental results; do not add speculative production-grade auth/security scanners unless explicitly requested.
+  - Added minimal 6-line `max_solve_calls` / `max_solve_n` enforcement in `DockerTaskService.handle_solve` (wired from `proposer_cfg`), keeping it simple with zero auth/AST bloat.
+- **Next step**:
+  - Sync to `a3`, run 1 quick `aes-validate` + `solver_model` smoke check, and immediately launch the 10+10 B1 proposer pilot (`pilot_b1_solver_off.toml` vs `pilot_b1_solver_on.toml`).
