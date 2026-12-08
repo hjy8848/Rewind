@@ -37,5 +37,5 @@ Shared operational notes across agents. **Never commit API keys or secrets here.
 - **`npu-29` vLLM (`127.0.0.1:18529`, `Qwen/Qwen3.5-9B`)**: Returned `400 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser` unless vLLM is launched with auto tool choice enabled.
 
 ## 4. Training & Inference Architecture Notes
-- **Miles `bridge` mode token-level data**: The Harbor/Pi inference path (`run_solver` → `SolverTrajectory`) does not return inference-time token IDs or rollout logprobs. Upstream `autoenvscaling/training/miles/rollout.py` re-tokenizes `SolverTrajectory.turns` (`messages` + `tools`) via `MultiTurnLossMaskGenerator` and computes behaviour logprobs on the actor side. Therefore, reusing confirmed `list[SolverTrajectory]` from calibration as the first training group is format-identical to normal training rollouts.
-- **Known concurrency detail in `proposer_pilot.py`**: `--concurrency` limits validation/calibration trials, while `GenerationPipeline` defaults to `max_concurrent_chains=16` (watch CPU/RAM on `a3`).
+- **Miles bridge rollout data** stores conversation turns. Miles re-tokenizes them and computes behavior log probabilities on the current actor, so training reuses calibration trajectories only when the policy version matches.
+- **B1 proposer pilot concurrency** uses `--concurrency` for proposer chains and host validation/calibration trials.

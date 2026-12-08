@@ -4,16 +4,56 @@ from types import SimpleNamespace
 
 import pytest
 
+from autoenvscaling.config import Settings
 from autoenvscaling.evals.terminal_bench import EvalSettings
+from autoenvscaling.pool import Pool
 from autoenvscaling.rewind import ledger as budget_module
 from autoenvscaling.rewind.evaluation import heldout_runner, tb21_runner
 from autoenvscaling.rewind.oracle.step_parser import parse_task
 from autoenvscaling.rewind.training import train
 from autoenvscaling.rewind.training.b2_sft_collector import _sft_row
+from autoenvscaling.selfplay.loop import STATIC, LoopConfig
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.trajectories.export import ChatFormat
 from autoenvscaling.trajectories.schema import SolverTrajectory, Turn
 from autoenvscaling.validation.harbor_runner import RunResult, TrialOutcome
+
+
+@pytest.mark.parametrize(("adaptive", "second_size"), [(False, 12), (True, 5)])
+async def test_budgeted_loop_adapts_oversampling_after_resume(tmp_path, adaptive, second_size):
+    settings = Settings()
+    settings.selfplay.solver_envs_per_batch = 4
+    settings.selfplay.solver_rollouts_per_env = 2
+    pool = Pool(tmp_path / "pool")
+    for i in range(12):
+        task_dir = tmp_path / f"task-{i}"
+        task_dir.mkdir()
+        (task_dir / "instruction.md").write_text(f"Task {i}")
+        pool.admit(HarborTask(task_dir), copy=False)
+    ledger = budget_module.BudgetLedger(tmp_path / "budget.jsonl", "test", 1)
+    config = LoopConfig(mode=STATIC, oversample_envs=8)
+
+    async def draw(entry, task, n, endpoint):
+        return [
+            SolverTrajectory(f"trial-{i}", entry.task_id, "test",
+                             [Turn("assistant", "answer")], reward=float(i))
+            for i in range(n)
+        ]
+
+    def make_loop():
+        return train.BudgetedLoop(
+            settings, config, pool=pool, trainer=object(), run_dir=tmp_path / "run",
+            rollout_fn=draw, ledger=ledger, adaptive_oversampling=adaptive,
+        )
+
+    loop = make_loop()
+    first = await loop.collect_solver_batch(None, 1)
+    assert first.envs_tried == 12
+    assert first.stats.groups_kept == 12 and first.extra_groups_discarded == 8
+    loop.log("solver_update", step=1, envs_tried=first.envs_tried, grouping=first.stats.to_dict())
+    second = await make_loop().collect_solver_batch(None, 2)
+    assert second.envs_tried == second_size and len(second.groups) == 4
+    assert config.oversample_envs == 8
 
 
 @pytest.mark.parametrize(("mode", "budget_stop"), [

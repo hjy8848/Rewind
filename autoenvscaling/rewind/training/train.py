@@ -5,7 +5,9 @@ import asyncio
 import json
 import os
 import tomllib
+from collections import deque
 from dataclasses import replace
+from math import ceil
 from pathlib import Path
 from random import Random
 
@@ -143,9 +145,17 @@ def install_week1_parent_feedback(path: Path, pool: RewindPool) -> bool:
 
 
 class BudgetedLoop(SelfPlayLoop):
-    def __init__(self, *args, ledger, **kwargs):
+    def __init__(self, *args, ledger, adaptive_oversampling=False, **kwargs):
         self.ledger = ledger
+        self.adaptive_oversampling = adaptive_oversampling
         super().__init__(*args, **kwargs)
+        self.recent_batches: deque[tuple[int, int]] = deque(maxlen=8)
+        if adaptive_oversampling:
+            for row in load_jsonl_rows(self.run_dir / "metrics.jsonl", allow_truncated_tail=True):
+                if row["event"] == "solver_update" and row["envs_tried"]:
+                    self.recent_batches.append((row["grouping"]["groups_kept"], row["envs_tried"]))
+                elif row["event"] == "solver_step_empty" and row["envs_tried"]:
+                    self.recent_batches.append((row["groups"]["groups_kept"], row["envs_tried"]))
 
     def log(self, event, **data):
         super().log(event, **data)
@@ -160,7 +170,23 @@ class BudgetedLoop(SelfPlayLoop):
         if self.ledger.should_stop():
             self._stop_with_current_checkpoint()
             return SolverBatch()
-        batch = await super().collect_solver_batch(endpoint, step)
+        original_extras = self.config.oversample_envs
+        if self.adaptive_oversampling and self.recent_batches:
+            kept = sum(kept for kept, _ in self.recent_batches)
+            tried = sum(tried for _, tried in self.recent_batches)
+            # Smooth the recent rate so a short perfect streak leaves some headroom.
+            rate = (kept + 1) / (tried + 2)
+            target = self.settings.selfplay.solver_envs_per_batch
+            extras = min(original_extras, ceil(target / rate) - target)
+            self.log("solver_sampling_budget", step=step, oversample_envs=extras,
+                     recent_groups_kept=kept, recent_envs_tried=tried)
+            self.config.oversample_envs = extras
+        try:
+            batch = await super().collect_solver_batch(endpoint, step)
+        finally:
+            self.config.oversample_envs = original_extras
+        if self.adaptive_oversampling and batch.envs_tried:
+            self.recent_batches.append((batch.stats.groups_kept, batch.envs_tried))
         if self.ledger.should_stop():
             self._stop_with_current_checkpoint()
             batch.groups.clear()
@@ -368,7 +394,8 @@ async def run(args, config):
         mode=mode_config, train_proposer=False, total_solver_steps=args.dry_run_steps or args.steps,
         proposer_model=proposer_model,
         max_concurrent_solver_envs=concurrency, solver_chat=chat, seed=config["seed"],
-    ), pool=pool, trainer=trainer, run_dir=args.out, ledger=ledger)
+    ), pool=pool, trainer=trainer, run_dir=args.out, ledger=ledger,
+        adaptive_oversampling=config.get("adaptive_oversampling", False))
     loop.schedule = replace(loop.schedule, refresh_pool=True)
     if isinstance(trainer, FixedEndpointTrainer):
         trainer.next_index = loop.state.solver_steps

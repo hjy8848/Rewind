@@ -2,6 +2,7 @@
 seed = 0
 work_dir = "runs"
 gpus = 0 # Set the number of GPUs allocated exclusively to this experiment.
+# adaptive_oversampling = true # Use recent group yield to reduce extra rollout groups.
 
 [sandbox]
 backend = "apptainer"

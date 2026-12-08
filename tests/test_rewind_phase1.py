@@ -610,7 +610,7 @@ async def test_calibration_group_reuse_for_b1_and_rewind_and_lazy_training_advan
     rw_bridge.add_task(
         rw_entry.task_id, rw_parsed,
         CalibrationResult(task_id=rw_parsed.task_id, mode="rewind", admitted=True,
-                          k_star=2, p0_mean=0.0, probes=[], total_cal_rollouts=8, policy_version=0),
+                          k_star=2, p0_mean=0.0, probes=[], total_cal_rollouts=8, policy_version=1),
         initial_group=rw_cal_group,
     )
     first_rw = await rw_bridge.rollout_fn(rw_entry, task, 8, solver)
@@ -630,17 +630,77 @@ async def test_calibration_group_reuse_for_b1_and_rewind_and_lazy_training_advan
     assert rw_pool.staircase[rw_entry.task_id].k_star == 4
     assert rw_parsed.startable_k == [0, 2, 4] and rw_parsed.checked_k == [0, 2, 3, 4]
 
-    # A two-step-old cache must fall through to normal sampling in both arms.
+    # Even a one-step-old, short cache must not get mixed into the fresh group.
     for bridge, entry, parsed, group in (
         (b1_bridge, b1_entry, b1_parsed, b1_cal_group),
         (rw_bridge, rw_entry, rw_parsed, rw_cal_group),
     ):
         first = json.loads(bridge.journal.read_text().splitlines()[0])
         assert first["reused_calibration"] is True
-        assert first["calibration_version_delta"] == (0 if bridge.mode == "filter_only" else 1)
-        bridge.policy_version = lambda: 3
-        bridge.cached_first_groups[entry.task_id] = (1, group)
+        assert first["calibration_version_delta"] == 0
+        bridge.policy_version = lambda: 2
+        bridge.cached_first_groups[entry.task_id] = (1, group[:1])
         attempts = await bridge.rollout_fn(entry, task, 2, solver)
         assert [trial.trajectory_id for trial in attempts] == ["low-0", "low-1"]
         row = json.loads(bridge.journal.read_text().splitlines()[-1])
-        assert row["reused_calibration"] is False and row["calibration_version_delta"] == 2
+        assert row["reused_calibration"] is False and row["calibration_version_delta"] == 1
+
+
+async def test_pool_review_keeps_progress_in_band_and_preserves_mastered_anchors(tmp_path, monkeypatch):
+    from random import Random
+
+    from autoenvscaling.rewind.schemas import CalibrationResult
+    from autoenvscaling.rewind.training.rollout_fn import RewindPool, RolloutBridge
+    from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
+    from autoenvscaling.trajectories.schema import SolverTrajectory
+
+    pool = RewindPool(tmp_path / "pool")
+    settings = Settings()
+    staircase = StaircaseTaskPool()
+    bridge = RolloutBridge(
+        pool, staircase, mode="rewind", settings=settings, runner=None,
+        ledger=BudgetLedger(tmp_path / "budget.jsonl", "exp", 1),
+        rng=Random(0), step=lambda: 1, journal=tmp_path / "rollout_groups.jsonl",
+        base_max_turns=20,
+    )
+    raw = {}
+    for name, k, rewards in (("sliced", 1, [0.5, 0.8, 0.9, 0.92]),
+                             ("anchor", 0, [0.8, 1.0, 0.9, 1.0])):
+        source = tmp_path / name
+        (source / "solution").mkdir(parents=True)
+        (source / "solution/solve.sh").write_text(
+            "# STEP 1\ntouch a\n# STEP 2\ntouch b\n# STEP 3\ntouch c\n"
+        )
+        (source / "instruction.md").write_text(name)
+        task = HarborTask(source)
+        entry = pool.admit(task, copy=False)
+        parsed = validator.parse_task(task).model_copy(update={
+            "startable_k": [0, 1], "prefix_empty_scores": {1: 0.2},
+        })
+        bridge.add_task(entry.task_id, parsed, CalibrationResult(
+            task_id=task.task_id, mode="rewind", admitted=True, k_star=k, p0_mean=0.5,
+            probes=[], total_cal_rollouts=4,
+        ))
+        raw[entry.task_id] = rewards
+        if name == "sliced":
+            sliced_id = entry.task_id
+        else:
+            anchor_id = entry.task_id
+
+    async def draw(entry, task, n, endpoint, k, *, phase):
+        assert phase == "calibrate" and n == 4
+        return [SolverTrajectory(f"trial-{i}", entry.task_id, "test", reward=r)
+                for i, r in enumerate(raw[entry.task_id])], 10
+
+    monkeypatch.setattr(bridge, "_draw", draw)
+    for step in (1, 2):
+        report = await pool.review(
+            lambda entry: bridge.review_fn(entry, pool.task(entry), None),
+            step, calibration=settings.calibration,
+        )
+        assert set(report.kept) == {sliced_id, anchor_id}
+        assert not report.removed
+    assert pool.entries[sliced_id].reviews[-1]["mean"] == pytest.approx(0.725)
+    assert [t.reward for t in pool.latest_rollout_trajectories(sliced_id)][-4:] == raw[sliced_id]
+    assert pool.staircase[anchor_id].mastered_zero
+    assert pool.staircase[anchor_id].sampling_weight == staircase.cfg.mastered_anchor_weight

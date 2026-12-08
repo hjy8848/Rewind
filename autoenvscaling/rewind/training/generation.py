@@ -42,7 +42,11 @@ from autoenvscaling.rewind.training.docker_task_service import (
     DockerTaskService,
     resolve_service_hosts,
 )
-from autoenvscaling.rewind.training.prompt_builder import configure_solver, shared_proposer_prompt
+from autoenvscaling.rewind.training.prompt_builder import (
+    configure_solver,
+    prompt_hash,
+    shared_proposer_prompt,
+)
 from autoenvscaling.rewind.training.solver_tool_guard import (
     ENV_LOG_PATH,
     ENV_MAX_CALLS,
@@ -432,6 +436,8 @@ def generation_factory(
                     solver_endpoint=endpoint, host_env=host_env,
                 ).run(assignment, **kwargs)
             usage = trajectory.usage
+            if trajectory.turns:
+                usage["proposer_prompt_sha256"] = prompt_hash(trajectory.turns[0].content)
             bridge.ledger.record(BudgetEvent(
                 timestamp=time(), exp_name=bridge.ledger.exp_name, phase="propose", rollouts=1,
                 api_prompt_tokens=usage.get("prompt_tokens") or usage.get("input_tokens") or 0,

@@ -183,6 +183,7 @@ def checks_from(trajectory: ProposerTrajectory) -> dict:
 
 
 async def test_rewind_episode_caps_solver_tool_and_accounts_recovered_logs(setup, monkeypatch):
+    from hashlib import sha256
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
     from types import SimpleNamespace
@@ -258,6 +259,7 @@ assert "call limit reached" in result.stdout
     assert requested == ["/tools/solve?n=1", "/tools/solve?n=1"]
     assert len((out / "logs/solver_model/rewind_usage.jsonl").read_text().splitlines()) == 2
     assert traj.usage["solver_tool"]["calls"] == 2
+    assert traj.usage["proposer_prompt_sha256"] == sha256(traj.turns[0].content.encode()).hexdigest()
     rows = [json.loads(line) for line in (root / "ledger.jsonl").read_text().splitlines()]
     assert ledger.totals().gpu_seconds > 0
     [tool_row] = [row for row in rows if row["rollouts"] == 2]

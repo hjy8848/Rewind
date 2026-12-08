@@ -48,3 +48,12 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Also fixed Harbor Docker `public_network=True` via `DockerPublicNetworkRunner` (`67bc75a`).
 - **Next step**:
   - Sync this commit to `a3` and re-score the already-generated tasks (or cleanly restart the 10+10 pilot) so all episodes proceed through contamination + `rubric_review` + calibration to `pilot_summary.json`.
+
+---
+
+## 2026-12-09 — Codex, rewind-phase-2-3
+
+- Based on `674ca30`. REWIND uses progress rewards for pool review, protects mastered anchors, and keeps raw rewards in the rollout archive. B1 and REWIND now reuse calibration groups only at the same policy version.
+- To compare oversampling schedules, set top-level `adaptive_oversampling = true` in the training TOML. It uses the last eight batches' usable groups per attempted environment, restores that history from `metrics.jsonl`, and caps the extra environments at the existing fixed allowance. Keep the setting matched across experimental arms.
+- The proposer trajectory now records `usage.proposer_prompt_sha256` for the actual episode prompt. The run metadata hash covers the shared template. Self-play still uses the condition's admission paragraph.
+- Fixed-band calibration and periodic review remain the experimental defaults. The dry-run checks cover reward preservation, anchors, stale cache rejection, and sampling after resume. Full pytest passed with 452 tests and 4 live skips. Ruff passed for the changed Python files. No live training was started.

@@ -30,6 +30,7 @@ class RewindPool(Pool):
         super().__init__(root, capacity)
         self.staircase: dict[str, StaircaseState] = {}
         self.protected_review: set[str] = set()
+        self.review_progress: dict[str, list[float]] = {}
         self.weighted = True
         self.execution_paths: dict[str, Path] = {}
         self.held_out: set[str] = set()
@@ -70,7 +71,14 @@ class RewindPool(Pool):
         return selected
 
     def apply_review(self, reports, step, *, require_variance=True):
-        bypass = self.protected_review.intersection(reports)
+        reports = {
+            task_id: replace(report, rewards=self.review_progress[task_id])
+            if task_id in self.review_progress else report
+            for task_id, report in reports.items()
+        }
+        self.review_progress.clear()
+        anchors = {task_id for task_id, state in self.staircase.items() if state.mastered_zero}
+        bypass = (self.protected_review | anchors).intersection(reports)
         self.protected_review.clear()
         for task_id in sorted(bypass):
             entry = self.entries[task_id]
@@ -199,7 +207,7 @@ class RolloutBridge:
         state = self.pool.staircase[entry.task_id]
         cached = self.cached_first_groups.pop(entry.task_id, None)
         version_delta = self.policy_version() - cached[0] if cached else None
-        if cached and version_delta in (0, 1):
+        if cached and version_delta == 0:
             k = state.k_star
             reused = self._finalize_attempts(entry, cached[1][:n])
             timeout = configure_solver(endpoint, neutral=self.neutral).timeout_sec
@@ -245,6 +253,9 @@ class RolloutBridge:
                                              phase="calibrate")
         rewards = [trial.reward for trial in attempts if trial.reward is not None]
         baseline, prog_rewards = self._progress_rewards(entry.task_id, k, rewards)
+        if self.mode == "rewind":
+            # Pool.review archives the original trajectories before applying the verdict.
+            self.pool.review_progress[entry.task_id] = prog_rewards
         if prog_rewards and self.mode != "filter_only":
             mean = sum(prog_rewards) / len(prog_rewards)
             if not primary:
@@ -259,7 +270,10 @@ class RolloutBridge:
                         has_next = (await self._ensure_next_startable(entry, task, state)) is not None
                     else:
                         has_next = self._has_possible_next_start(entry.task_id, state)
-                if (mean >= rules.band_high and k > 0) or (mean <= rules.band_low and has_next):
+                anchor_candidate = not (self.staircase.cfg.ablation_fixed_k
+                                        or self.staircase.cfg.ablation_random_k)
+                if (mean >= rules.band_high and (k > 0 or anchor_candidate)
+                        or mean <= rules.band_low and has_next):
                     self.pool.protected_review.add(entry.task_id)
             self.staircase.update_after_group(state, self.step(), k, primary, prog_rewards)
         self._record(state, phase="review", k=k, primary=primary, rewards=rewards,
