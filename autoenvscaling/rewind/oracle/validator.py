@@ -86,8 +86,8 @@ async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunne
     async def probe(k):
         label = f"suffix-{k}"
         check_key = f"isolated-{label}"
+        prefix, suffix = split_scripts(parsed, k)
         if check_key not in completed:
-            prefix, suffix = split_scripts(parsed, k)
             spec = AgentSpec(
                 name="rewind-oracle-split",
                 import_path="autoenvscaling.rewind.agents.oracle_split:OracleSplitAgent",
@@ -109,18 +109,55 @@ async def validate_task(task: HarborTask, settings: Settings, runner: TrialRunne
             marker = outcome.trial_dir / "rewind" / "rewind-prefix-ok"
             accepted = marker.is_file() and outcome.scored and outcome.reward == 1.0
             await save(check_key, {"passed": accepted, "trial": outcome.to_dict()})
-        return completed[check_key]["passed"]
+        if not completed[check_key]["passed"]:
+            return False, None
+
+        # Measure baseline empty_score(T_k) after running only prefix 0..k-1 with no solver action.
+        prefix_label = f"prefix-{k}"
+        prefix_key = f"isolated-{prefix_label}"
+        if prefix_key not in completed:
+            spec = AgentSpec(
+                name="rewind-oracle-split",
+                import_path="autoenvscaling.rewind.agents.oracle_split:OracleSplitAgent",
+                kwargs={"mode": "prefix", "k": k, "prefix_b64": prefix,
+                        "prefix_timeout_sec": timeout, "strict_anti_cheat_check": strict},
+                timeout_sec=timeout + 10,
+            )
+            async with gate:
+                with ledger.measure("validate"):
+                    result = await runner.run(task.path, spec, label=f"rewind-{prefix_label}")
+            account(len(result.outcomes))
+            if not result.outcomes or result.outcomes[0].trial_dir is None:
+                raise RuntimeError(f"{prefix_label} did not return a Harbor trial")
+            outcome = result.outcomes[0]
+            if (outcome.infra_error or outcome.failed_phase == "environment"
+                    or outcome.exception_type in _PROBE_ENVIRONMENT_ERRORS):
+                raise RuntimeError(
+                    f"{prefix_label} environment failure ({outcome.exception_type or 'infra'})"
+                )
+            marker = outcome.trial_dir / "rewind" / "rewind-prefix-ok"
+            baseline = outcome.reward if (marker.is_file() and outcome.scored and outcome.reward is not None) else None
+            if baseline is None:
+                raise RuntimeError(f"{prefix_label} did not produce a valid baseline score")
+            await save(prefix_key, {"baseline": baseline, "trial": outcome.to_dict()})
+        baseline = float(completed[prefix_key]["baseline"])
+        return baseline < settings.validation.empty_max_reward, baseline
 
     starts = [0]
+    prefix_scores: dict[int, float] = {0: empty}
     if parsed.n_steps >= 3:
         keys = range(1, parsed.n_steps)
         # Finish already-started probes and persist their verdicts on a peer fault.
         results = await asyncio.gather(*(probe(k) for k in keys), return_exceptions=True)
-        for k, accepted in zip(keys, results, strict=True):
-            if isinstance(accepted, BaseException):
-                raise accepted
+        for k, verdict in zip(keys, results, strict=True):
+            if isinstance(verdict, BaseException):
+                raise verdict
+            accepted, baseline = verdict
+            if baseline is not None:
+                prefix_scores[k] = baseline
             if accepted:
                 starts.append(k)
     return ParsedTask.model_validate({**parsed.model_dump(), "startable_k": starts,
                                       "sliceable": len(starts) > 1, "validated_3x": True,
-                                      "empty_sol_score": empty})
+                                      "empty_sol_score": empty,
+                                      "prefix_empty_scores": prefix_scores})

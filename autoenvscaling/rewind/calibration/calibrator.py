@@ -20,6 +20,7 @@ from autoenvscaling.rewind.schemas import (
     CalibrationProbe,
     CalibrationResult,
     ParsedTask,
+    progress_score,
 )
 from autoenvscaling.rewind.training.prompt_builder import text_hint
 from autoenvscaling.tasks import HarborTask
@@ -148,8 +149,12 @@ async def calibrate(task: HarborTask, parsed: ParsedTask, solver: SolverEndpoint
         rewards.extend(attempt.reward for attempt in attempts if attempt.reward is not None)
         if len(rewards) < total:
             raise band.SolverUnavailableError(f"k={k} did not produce {total} valid rewards")
+        # For physical REWIND prefixes (k > 0), score progress above baseline e_k so
+        # tests already satisfied by the prefix cannot create a false sweet spot.
+        baseline = parsed.baseline_score(k) if mode == "rewind" else 0.0
+        scored = [progress_score(r, baseline) for r in rewards]
         record = CalibrationProbe(k=k, n_rollouts=len(rewards), rewards=list(rewards),
-                                  mean_reward=fmean(rewards), variance=pvariance(rewards))
+                                  mean_reward=fmean(scored), variance=pvariance(scored))
         probes[:] = [prior for prior in probes if prior.k != k] + [record]
         return record
 

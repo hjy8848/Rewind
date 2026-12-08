@@ -8,7 +8,12 @@ from autoenvscaling.pool import ACTIVE, Pool
 from autoenvscaling.rewind.calibration.calibrator import AccountedRunner
 from autoenvscaling.rewind.runner import RewindRunner, split_scripts
 from autoenvscaling.rewind.runtime import append_jsonl
-from autoenvscaling.rewind.schemas import CalibrationResult, ParsedTask, StaircaseState
+from autoenvscaling.rewind.schemas import (
+    CalibrationResult,
+    ParsedTask,
+    StaircaseState,
+    progress_score,
+)
 from autoenvscaling.rewind.training.prompt_builder import configure_solver, text_hint
 from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
 from autoenvscaling.tasks import HarborTask
@@ -85,13 +90,22 @@ class RolloutBridge:
             k_star=result.k_star, initial_k_star=result.k_star,
         ))
 
-    def _record(self, state, *, phase, k, primary, rewards, effective_timeout):
+    def _record(self, state, *, phase, k, primary, rewards, effective_timeout,
+                baseline=0.0, progress_rewards=None):
         row = {"condition": self.condition, "phase": phase, "step": self.step(), "task_id": state.task_id,
                "n_steps": state.n_steps, "k": k, "k_star": state.k_star,
                "is_primary_k": primary, "valid_group": len(set(rewards)) > 1,
                "effective_timeout_sec": effective_timeout, "rewards": rewards,
+               "baseline_score": baseline,
+               "progress_rewards": progress_rewards if progress_rewards is not None else rewards,
                "state": state.model_dump()}
         append_jsonl(self.journal, row)
+
+    def _progress_rewards(self, task_id: str, k: int, rewards: list[float]) -> tuple[float, list[float]]:
+        if self.mode != "rewind" or k == 0 or task_id not in self.tasks:
+            return 0.0, rewards
+        baseline = self.tasks[task_id].baseline_score(k)
+        return baseline, [progress_score(r, baseline) for r in rewards]
 
     async def _draw(self, entry, task, n, endpoint, k, *, phase):
         if self.runner is None:
@@ -120,10 +134,11 @@ class RolloutBridge:
         )
         attempts, timeout = await self._draw(entry, task, n, endpoint, k, phase="train")
         rewards = [trial.reward for trial in attempts if trial.reward is not None]
-        if rewards and self.mode != "filter_only":
-            self.staircase.update_after_group(state, self.step(), k, primary, rewards)
+        baseline, prog_rewards = self._progress_rewards(entry.task_id, k, rewards)
+        if prog_rewards and self.mode != "filter_only":
+            self.staircase.update_after_group(state, self.step(), k, primary, prog_rewards)
         self._record(state, phase="train", k=k, primary=primary, rewards=rewards,
-                     effective_timeout=timeout)
+                     effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards)
         return attempts
 
     async def review_fn(self, entry, task, endpoint):
@@ -133,13 +148,14 @@ class RolloutBridge:
         attempts, timeout = await self._draw(entry, task, rules.initial_rollouts, endpoint, original_k,
                                              phase="calibrate")
         rewards = [trial.reward for trial in attempts if trial.reward is not None]
-        if rewards and self.mode != "filter_only":
-            mean = sum(rewards) / len(rewards)
+        baseline, prog_rewards = self._progress_rewards(entry.task_id, original_k, rewards)
+        if prog_rewards and self.mode != "filter_only":
+            mean = sum(prog_rewards) / len(prog_rewards)
             if ((mean > rules.band_high and original_k > 0)
                     or (mean < rules.band_low and self.staircase.next_startable(state, original_k)
                         is not None)):
                 self.pool.protected_review.add(entry.task_id)
-            self.staircase.update_after_group(state, self.step(), original_k, True, rewards)
+            self.staircase.update_after_group(state, self.step(), original_k, True, prog_rewards)
         self._record(state, phase="review", k=original_k, primary=True, rewards=rewards,
-                     effective_timeout=timeout)
+                     effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards)
         return attempts

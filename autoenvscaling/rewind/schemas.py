@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from typing_extensions import TypedDict
 
 NonNegativeInt = Annotated[int, Field(ge=0)]
@@ -39,6 +39,15 @@ def _validate_startable(n_steps: int, startable: list[int]) -> None:
         raise ValueError("startable_k must leave at least one step when k is positive")
 
 
+def progress_score(reward: float, baseline: float) -> float:
+    """Normalize a raw test-pass reward by the remaining headroom above baseline e_k."""
+    if baseline <= 0.0:
+        return reward
+    if baseline >= 1.0:
+        return 0.0
+    return max(0.0, min(1.0, (reward - baseline) / (1.0 - baseline)))
+
+
 class OracleStep(JsonRecord):
     index: Annotated[int, Field(ge=1)]
     title: str
@@ -68,6 +77,19 @@ class ParsedTask(JsonRecord):
     ] = "unknown"
     validated_3x: bool = False
     empty_sol_score: Reward = 0.0
+    prefix_empty_scores: dict[NonNegativeInt, Reward] = Field(default_factory=dict)
+
+    @field_validator("prefix_empty_scores", mode="before")
+    @classmethod
+    def coerce_prefix_score_keys(cls, value: object) -> object:
+        if isinstance(value, dict):
+            return {int(k) if isinstance(k, str) and k.isdigit() else k: v for k, v in value.items()}
+        return value
+
+    def baseline_score(self, k: int) -> float:
+        if k == 0:
+            return self.empty_sol_score
+        return self.prefix_empty_scores.get(k, 0.0)
 
     @model_validator(mode="after")
     def validate_steps(self) -> ParsedTask:
