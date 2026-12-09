@@ -1,4 +1,4 @@
-export type TabId = 'task' | 'trace' | 'evolution' | 'charts';
+export type TabId = 'overview' | 'calibration' | 'files' | 'trace' | 'evolution' | 'compare';
 
 export interface RunSummary {
   run_id: string;
@@ -49,6 +49,34 @@ export interface RunOverview {
   meta: Record<string, unknown>;
   budget: BudgetSummary;
   tasks: TaskSummary[];
+}
+
+export interface CurvePoint {
+  step: number;
+  groups: number;
+  valid_groups: number;
+  valid_fraction: number;
+  mean_reward: number | null;
+  mean_k_star: number;
+}
+
+export interface RunMetrics {
+  run_id: string;
+  condition: string;
+  curve: CurvePoint[];
+  cumulative: { phase: string; gpu_hours: number; rollouts: number; api_cost_usd: number }[];
+  k_star_counts: { k: number; initial: number; current: number }[];
+  admitted: number;
+  rejected: number;
+  reject_reasons: { reason: string; count: number }[];
+  evolved: {
+    task_id: string;
+    parent_task_id: string;
+    parent_mean: number | null;
+    mean: number | null;
+    parent_k_star: number;
+    k_star: number;
+  }[];
 }
 
 export interface TaskFileEntry {

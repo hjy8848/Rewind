@@ -104,3 +104,13 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - `Add Ascend veRL worker for Rewind` makes veRL 0.9.1 the default in `cmd/rewind/bottleneck.toml`. The single-node FSDP2 worker uses the precomputed group-centered advantages and Rewind's binary-TV DPPO loss. It confirms the trained groups after checkpointing and publishing weights.
 - Local pytest passed with 479 tests and 19 skips. The DPPO gradient check passed with PyTorch. SSH to `npu-29` timed out, so the real single-step Ascend run remains pending.
 - Worker and controller commands are in `cmd/rewind/VERL.md`. Use a shared bridge path and a fresh checkpoint directory for the first smoke.
+
+---
+
+## 2026-12-09 — Claude, rewind-phase-2-3
+
+- `Redesign Rewind Viewer around the experimenter's questions` rewrites the frontend (`viewer/`) as six views: Overview (KPIs, p0-vs-current landscape, k* distribution, valid-group curve, budget, sortable task table), Calibration (k-ladder with verdict banner, probe inspector, k* staircase over training), Task files (oracle step chips jump to the script line), Trace (rollouts grouped by k, error jump, playback), Evolution (lineage, rationale, line diff) and Compare (two runs at equal budget, signal per GPU-hour, PNG/CSV export). Route state lives in the URL hash, so a copied link reopens the same view.
+- Monaco, the CDN and Google Fonts are gone; code uses highlight.js and the page works offline. Light and dark themes share CSS-variable tokens. Narrow screens swap the task sidebar for a dropdown.
+- Backend: `GET /api/runs/{id}/metrics` (`RunStore.get_metrics`) returns the per-step valid-group curve, cumulative budget, k* counts, admission counts and evolved-task deltas; `_parse_run` now also returns `ledger_timeline`. Upstream files are untouched.
+- `pytest tests/test_rewind_viewer.py` passes and `tsc --noEmit` plus `node viewer/scripts/build.mjs` are clean. The full suite does not run on the local Windows venv: `harbor` is not installed and some verifier tests need POSIX paths, so 56 tests fail and 10 modules fail to collect there; none of them touch the viewer. Re-run `pytest -q` on a server before relying on a full-suite result.
+- Checked visually only on the seeded demo runs (two runs with near-identical rewards), so the Compare charts have not been seen with a real B1 vs REWIND pair. Next step: point `--runs-dir` at a real run pair.

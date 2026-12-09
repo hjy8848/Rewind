@@ -87,3 +87,15 @@ def test_viewer_demo_run_and_all_four_core_endpoints(tmp_path):
     assert k3_probe["mean_reward"] == 0.625
     assert k3_probe["rollouts"][0]["trace_id"] == "t2-k3-rollout-01"
     assert len(task["staircase_history"]) == 11
+
+    # 05 / Run-level aggregates for the overview and cross-run comparison
+    metrics = client.get(f"/api/runs/{run_id}/metrics").json()
+    assert metrics["condition"] == "rewind"
+    assert metrics["curve"], "staircase history should aggregate into per-step rows"
+    assert all(0 <= row["valid_fraction"] <= 1 for row in metrics["curve"])
+    steps = [row["step"] for row in metrics["curve"]]
+    assert steps == sorted(steps)
+    assert metrics["cumulative"][-1]["rollouts"] == overview["budget"]["total_rollouts"]
+    assert sum(row["initial"] for row in metrics["k_star_counts"]) == 3
+    assert {e["task_id"] for e in metrics["evolved"]} >= {"task-002-fx-ledger-v2"}
+    assert client.get("/api/runs/nope/metrics").status_code == 404

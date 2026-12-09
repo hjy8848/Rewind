@@ -667,6 +667,7 @@ class RunStore:
         total_gpu_s = 0.0
         total_rollouts = 0
         total_cost = 0.0
+        ledger_timeline: list[dict[str, Any]] = []
         for row in load_jsonl_rows(run_dir / "budget_ledger.jsonl", allow_truncated_tail=True):
             phase = row.get("phase", "train")
             bucket = by_phase.setdefault(
@@ -683,6 +684,12 @@ class RunStore:
             total_gpu_s += gpu_s
             total_rollouts += rollouts
             total_cost += cost
+            ledger_timeline.append({
+                "phase": phase,
+                "gpu_hours": total_gpu_s / 3600.0,
+                "rollouts": total_rollouts,
+                "api_cost_usd": total_cost,
+            })
 
         budget = {
             "total_gpu_hours": total_gpu_s / 3600.0,
@@ -707,6 +714,83 @@ class RunStore:
             "traces": traces,
             "task_traces": dict(task_traces),
             "budget": budget,
+            "ledger_timeline": ledger_timeline,
+        }
+
+    def get_metrics(self, run_id: str) -> dict[str, Any]:
+        """Run-level aggregates: what the overview and cross-run comparison plot.
+
+        `curve` has one row per training step over every task's staircase history, so it shows
+        how much learnable signal (valid groups) the run produced and where k* sat.
+        `cumulative` is the ledger as a running total, the x-axis for equal-budget comparison.
+        """
+        data = self._load_run(run_id)
+        tasks = data["tasks"]
+
+        by_step: dict[int, dict[str, Any]] = {}
+        for item in tasks.values():
+            for point in item["staircase_history"]:
+                if point.get("phase", "train") != "train":
+                    continue
+                row = by_step.setdefault(int(point["step"]), {
+                    "step": int(point["step"]), "groups": 0, "valid_groups": 0,
+                    "reward_sum": 0.0, "reward_n": 0, "k_star_sum": 0.0,
+                })
+                row["groups"] += 1
+                row["valid_groups"] += 1 if point.get("valid_group") else 0
+                row["k_star_sum"] += float(point.get("k_star") or 0)
+                if point.get("mean") is not None:
+                    row["reward_sum"] += float(point["mean"])
+                    row["reward_n"] += 1
+        curve = [{
+            "step": row["step"],
+            "groups": row["groups"],
+            "valid_groups": row["valid_groups"],
+            "valid_fraction": row["valid_groups"] / row["groups"],
+            "mean_reward": row["reward_sum"] / row["reward_n"] if row["reward_n"] else None,
+            "mean_k_star": row["k_star_sum"] / row["groups"],
+        } for _, row in sorted(by_step.items())]
+
+        k_star_counts: dict[str, dict[str, int]] = defaultdict(lambda: {"initial": 0, "current": 0})
+        admitted = rejected = 0
+        reject_reasons: dict[str, int] = defaultdict(int)
+        for item in tasks.values():
+            k_star_counts[str(item["initial_k_star"])]["initial"] += 1
+            k_star_counts[str(item["k_star"])]["current"] += 1
+            cal = item["calibration"]
+            if isinstance(cal, dict) and "admitted" in cal:
+                if cal["admitted"]:
+                    admitted += 1
+                else:
+                    rejected += 1
+                    reject_reasons[str(cal.get("reject_reason") or "unspecified")] += 1
+
+        def _score(item: dict[str, Any]) -> float | None:
+            return item["latest_mean"] if item["latest_mean"] is not None else item["p0_mean"]
+
+        evolved = []
+        for tid, item in tasks.items():
+            parent = tasks.get(item["parent_task_id"] or "")
+            if parent is None:
+                continue
+            evolved.append({
+                "task_id": tid, "parent_task_id": parent["task_id"],
+                "parent_mean": _score(parent), "mean": _score(item),
+                "parent_k_star": parent["k_star"], "k_star": item["k_star"],
+            })
+
+        return {
+            "run_id": run_id,
+            "condition": data["meta"].get("condition") or run_id,
+            "curve": curve,
+            "cumulative": data.get("ledger_timeline", []),
+            "k_star_counts": sorted(
+                ({"k": int(k), **v} for k, v in k_star_counts.items()), key=lambda r: r["k"]),
+            "admitted": admitted,
+            "rejected": rejected,
+            "reject_reasons": [{"reason": r, "count": c} for r, c in
+                               sorted(reject_reasons.items(), key=lambda kv: -kv[1])],
+            "evolved": evolved,
         }
 
     def get_overview(self, run_id: str) -> dict[str, Any]:

@@ -47,6 +47,13 @@ def create_app(
         except (KeyError, ValueError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from None
 
+    @app.get("/api/runs/{run_id}/metrics")
+    def run_metrics(run_id: str):
+        try:
+            return store.get_metrics(run_id)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+
     @app.get("/api/runs/{run_id}/tasks/{task_id}")
     def task_detail(run_id: str, task_id: str):
         try:
