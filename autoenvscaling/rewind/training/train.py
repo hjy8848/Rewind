@@ -447,7 +447,8 @@ async def run(args, config):
         offline_harbor(args.out / "jobs", 1)
         if offline
         else DockerPublicNetworkRunner(
-            HarborRunner(args.out / "jobs", env_type=settings.sandbox.harbor_env, max_concurrent=1)
+            HarborRunner(args.out / "jobs", env_type=settings.sandbox.harbor_env,
+                         max_concurrent=concurrency)
         )
     )
     runner = BoundedRunner(backend, concurrency)

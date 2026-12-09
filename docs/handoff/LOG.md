@@ -114,3 +114,13 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - Backend: `GET /api/runs/{id}/metrics` (`RunStore.get_metrics`) returns the per-step valid-group curve, cumulative budget, k* counts, admission counts and evolved-task deltas; `_parse_run` now also returns `ledger_timeline`. Upstream files are untouched.
 - `pytest tests/test_rewind_viewer.py` passes and `tsc --noEmit` plus `node viewer/scripts/build.mjs` are clean. The full suite does not run on the local Windows venv: `harbor` is not installed and some verifier tests need POSIX paths, so 56 tests fail and 10 modules fail to collect there; none of them touch the viewer. Re-run `pytest -q` on a server before relying on a full-suite result.
 - Checked visually only on the seeded demo runs (two runs with near-identical rewards), so the Compare charts have not been seen with a real B1 vs REWIND pair. Next step: point `--runs-dir` at a real run pair.
+
+---
+
+## 2026-12-10 01:13 — Gemini (Fix intra-job rollout serialization in `BoundedRunner`)
+- **What changed**:
+  - Updated `BoundedRunner` (`autoenvscaling/rewind/runner.py`) to reserve `min(n_attempts, concurrency)` slots via `asyncio.Condition` and updated `HarborRunner(..., max_concurrent=concurrency)` in `train.py`, `proposer_pilot.py`, and `full_sweep.py` (was `max_concurrent=1`, which serialized a task's 4–8 rollouts even when global slots were idle).
+  - Added `test_bounded_runner_reserves_attempt_slots_within_limit` in `tests/test_rewind_phase1.py`.
+- **Verification**: `ruff check` clean; `pytest -q tests/test_rewind*.py` passed (`144 passed`).
+- **Next step**:
+  - Sync to `a3` and run live verification of REWIND `k*>0` split rescue and bottleneck-driven generation before moving to NPU veRL RL smoke.

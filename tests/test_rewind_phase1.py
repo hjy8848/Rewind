@@ -248,6 +248,36 @@ async def test_job_limit_is_shared_across_tasks():
     assert high == 2
 
 
+async def test_bounded_runner_reserves_attempt_slots_within_limit():
+    import asyncio
+    from pathlib import Path
+
+    active_slots = 0
+    high_slots = 0
+    seen_attempts = []
+
+    class Runner:
+        async def run(self, task_dir, agent, **kwargs):
+            nonlocal active_slots, high_slots
+            n = kwargs.get("n_attempts", 1)
+            seen_attempts.append(n)
+            active_slots += n
+            high_slots = max(high_slots, active_slots)
+            await asyncio.sleep(0.01)
+            active_slots -= n
+            return n
+
+    runner = BoundedRunner(Runner(), 4)
+    res = await asyncio.gather(
+        runner.run(Path("t1"), None, n_attempts=2),
+        runner.run(Path("t2"), None, n_attempts=2),
+        runner.run(Path("t3"), None, n_attempts=2),
+    )
+    assert res == [2, 2, 2]
+    assert seen_attempts == [2, 2, 2]
+    assert high_slots == 4
+
+
 def test_rollout_estimate_and_one_neutral_point_for_at_most_15_tasks():
     args = SimpleNamespace(k0_only=False, sample_size=40, neutral_ab=True,
                            k0_rollouts=8, positive_k_rollouts=8)

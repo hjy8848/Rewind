@@ -209,7 +209,8 @@ async def sweep(args, solver_port: int | None = None, proposer_port: int | None 
         annotator = TaskAnnotationClient(f"http://127.0.0.1:{proposer_port}/v1",
                                          args.proposer_model.removeprefix("openai/"), None, ledger)
     else:
-        base_runner = HarborRunner(args.out / "jobs", env_type="docker", max_concurrent=1)
+        base_runner = HarborRunner(args.out / "jobs", env_type="docker",
+                                   max_concurrent=args.concurrency)
         solver_key_env = _api_key_env("SOLVER")
         proposer_key = os.environ.get(_api_key_env("PROPOSER"))
         solver = SolverEndpoint(

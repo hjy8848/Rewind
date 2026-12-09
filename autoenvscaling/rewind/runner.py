@@ -44,17 +44,27 @@ class RewindRunner:
 
 
 class BoundedRunner:
-    """Share a job limit across tasks and probes using single-worker Harbor jobs."""
+    """Share a global trial limit across tasks and probes while allowing intra-job parallelism."""
 
     def __init__(self, runner: TrialRunner, concurrency: int):
         if concurrency < 1:
             raise ValueError("concurrency must be positive")
         self.runner = runner
-        self.gate = asyncio.Semaphore(concurrency)
+        self.concurrency = concurrency
+        self._in_use = 0
+        self._cond = asyncio.Condition()
 
     async def run(self, task_dir, agent, **kwargs):
-        async with self.gate:
+        need = min(max(1, int(kwargs.get("n_attempts", 1))), self.concurrency)
+        async with self._cond:
+            await self._cond.wait_for(lambda: self._in_use + need <= self.concurrency)
+            self._in_use += need
+        try:
             return await self.runner.run(task_dir, agent, **kwargs)
+        finally:
+            async with self._cond:
+                self._in_use -= need
+                self._cond.notify_all()
 
 
 class DockerPublicNetworkRunner:
