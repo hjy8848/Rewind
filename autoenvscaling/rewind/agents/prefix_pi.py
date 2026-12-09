@@ -2,7 +2,10 @@
 
 import base64
 import json
+import secrets
 import shlex
+import tarfile
+import tempfile
 import zlib
 from pathlib import Path
 from typing import ClassVar
@@ -12,7 +15,7 @@ from harbor.agents.installed.pi import Pi
 from autoenvscaling.sandbox.offline_pi import OfflinePi
 
 _OPTIONS = {"prefix_b64", "hint_text", "prefix_timeout_sec", "strict_anti_cheat_check",
-            "neutral_prompt"}
+            "neutral_prompt", "solution_dir"}
 _CHECK = (
     'test ! -s "${HOME}/.bash_history" && test ! -e /solution/solve.sh '
     '&& oracle=$(find . -name solve.sh -print -quit) && test -z "$oracle" '
@@ -109,14 +112,67 @@ def encode_script(preamble: str, script: str) -> str:
     return base64.b64encode(f"set -eo pipefail\n{preamble}{script}".encode()).decode("ascii")
 
 
+def _pack_solution_helpers(solution_dir: str) -> Path | None:
+    """Tar helper files from solution/ (excluding solve.sh) into a temp file on the host."""
+    if not solution_dir:
+        return None
+    root = Path(solution_dir)
+    if not root.is_dir():
+        return None
+    entries = [p for p in sorted(root.iterdir()) if p.name != "solve.sh"]
+    if not entries:
+        return None
+    with tempfile.NamedTemporaryFile(prefix="rewind-sol-", suffix=".tar.gz", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    with tarfile.open(tmp_path, "w:gz") as archive:
+        for entry in entries:
+            archive.add(entry, arcname=entry.name)
+    return tmp_path
+
+
 async def execute_script(environment, encoded: str, diagnostics: Path, label: str,
-                         timeout: int) -> bool:
+                         timeout: int, *, solution_dir: str = "") -> bool:
     base64.b64decode(encoded, validate=True)
-    result = await exec_as_trial_agent(
-        environment,
-        command=f"set -o pipefail; echo {encoded} | base64 -d | env -u HISTFILE HISTSIZE=0 bash -s",
-        timeout_sec=timeout,
-    )
+    helpers_tar = _pack_solution_helpers(solution_dir) if hasattr(environment, "upload_file") else None
+    if helpers_tar is None:
+        result = await exec_as_trial_agent(
+            environment,
+            command=f"set -o pipefail; echo {encoded} | base64 -d | env -u HISTFILE HISTSIZE=0 bash -s",
+            timeout_sec=timeout,
+        )
+    else:
+        stage = f"/tmp/.rewind_sol_{secrets.token_hex(6)}"
+        try:
+            mk = await exec_as_trial_agent(
+                environment,
+                command=f"mkdir -p {stage} && chmod 700 {stage}",
+                timeout_sec=timeout,
+            )
+            if mk.return_code != 0:
+                raise RewindEnvironmentError("REWIND failed to create solution staging directory")
+            try:
+                await environment.upload_file(str(helpers_tar), f"{stage}/helpers.tar.gz")
+            except Exception as error:  # noqa: BLE001
+                raise RewindEnvironmentError(
+                    f"REWIND solution helper upload failed: {type(error).__name__}"
+                ) from None
+            result = await exec_as_trial_agent(
+                environment,
+                command=(
+                    f"set -o pipefail; "
+                    f"tar -xzf {stage}/helpers.tar.gz -C {stage} && "
+                    f"rm -f {stage}/helpers.tar.gz && "
+                    f"echo {encoded} | base64 -d > {stage}/solve.sh && "
+                    f"env -u HISTFILE HISTSIZE=0 bash {stage}/solve.sh"
+                ),
+                timeout_sec=timeout,
+            )
+        finally:
+            helpers_tar.unlink(missing_ok=True)
+            try:
+                await exec_as_trial_agent(environment, command=f"rm -rf {stage}", timeout_sec=timeout)
+            except RewindEnvironmentError:
+                (diagnostics / f"rewind-{label}-cleanup-failed").touch()
     (diagnostics / f"rewind-{label}.log").write_text(
         f"return_code={result.return_code}\n{result.stdout or ''}\n{result.stderr or ''}",
         encoding="utf-8",
@@ -160,7 +216,7 @@ class _PrefixMixin:
     _prefix_options: ClassVar = _OPTIONS
 
     def __init__(self, *args, prefix_b64="", hint_text="", prefix_timeout_sec=120,
-                 strict_anti_cheat_check=False, neutral_prompt="", **kwargs):
+                 strict_anti_cheat_check=False, neutral_prompt="", solution_dir="", **kwargs):
         if prefix_b64 and hint_text:
             raise ValueError("physical prefixes and text hints are mutually exclusive")
         if prefix_timeout_sec <= 0:
@@ -169,6 +225,7 @@ class _PrefixMixin:
         self.prefix_timeout_sec = prefix_timeout_sec
         self.strict_anti_cheat_check = strict_anti_cheat_check
         self.neutral_prompt = neutral_prompt
+        self.solution_dir = solution_dir
         super().__init__(*args, **kwargs)
 
     @classmethod
@@ -179,8 +236,9 @@ class _PrefixMixin:
     async def install(self, environment):
         if self.prefix_b64:
             diagnostics = diagnostics_dir(self.logs_dir)
+            exec_kw = {"solution_dir": self.solution_dir} if self.solution_dir else {}
             if not await execute_script(environment, self.prefix_b64, diagnostics, "prefix",
-                                        self.prefix_timeout_sec):
+                                        self.prefix_timeout_sec, **exec_kw):
                 raise RuntimeError("REWIND prefix returned a nonzero exit code")
             (diagnostics / "rewind-prefix-ok").touch()
             if self.strict_anti_cheat_check:

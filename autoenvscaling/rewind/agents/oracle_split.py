@@ -19,7 +19,8 @@ class OracleSplitAgent(NopAgent):
         return "rewind-oracle-split"
 
     def __init__(self, *args, mode, k, prefix_b64, suffix_b64="", prefix_timeout_sec=120,
-                 strict_anti_cheat_check=False, allow_prefix_failure=False, **kwargs):
+                 strict_anti_cheat_check=False, allow_prefix_failure=False, solution_dir="",
+                 **kwargs):
         super().__init__(*args, **kwargs)
         if mode not in ("prefix", "suffix") or k < 1 or not prefix_b64:
             raise ValueError("oracle split requires prefix or suffix mode with k >= 1 and nonempty prefix")
@@ -31,11 +32,14 @@ class OracleSplitAgent(NopAgent):
         self.timeout = prefix_timeout_sec
         self.strict = strict_anti_cheat_check
         self.allow_prefix_failure = allow_prefix_failure
+        self.solution_dir = solution_dir
 
     async def run(self, instruction, environment, context):
         diagnostics = diagnostics_dir(self.logs_dir)
         before_tests = await snapshot_test_integrity(environment, self.timeout)
-        executed = await execute_script(environment, self.prefix, diagnostics, "prefix", self.timeout)
+        exec_kw = {"solution_dir": self.solution_dir} if self.solution_dir else {}
+        executed = await execute_script(environment, self.prefix, diagnostics, "prefix",
+                                        self.timeout, **exec_kw)
         if not executed and not self.allow_prefix_failure:
             return
         try:
@@ -52,4 +56,5 @@ class OracleSplitAgent(NopAgent):
         marker = "rewind-prefix-ok" if executed else "rewind-prefix-failed-cleanly"
         (diagnostics / marker).touch()
         if self.mode == "suffix":
-            await execute_script(environment, self.suffix, diagnostics, "suffix", self.timeout)
+            await execute_script(environment, self.suffix, diagnostics, "suffix",
+                                 self.timeout, **exec_kw)

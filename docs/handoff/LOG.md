@@ -124,3 +124,14 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - **Verification**: `ruff check` clean; `pytest -q tests/test_rewind*.py` passed (`144 passed`).
 - **Next step**:
   - Sync to `a3` and run live verification of REWIND `k*>0` split rescue and bottleneck-driven generation before moving to NPU veRL RL smoke.
+
+---
+
+## 2026-12-10 02:02 — Gemini (Fix `solution/` helper-file staging in REWIND prefix/suffix execution)
+- **What changed**:
+  - Caught a critical live bug during Test A (`Qwen/Qwen3-14B` on `npu30971` via `a3` 24 concurrency): 5/5 tasks scoring `< 0.25` at `k=0` failed `validate_split_k` because their `solve.sh` referenced helper files in `solution/` via `DIR="$(dirname "${BASH_SOURCE[0]}")"` (e.g. `analyze_pcap.py`, `nginx.conf`, `engine.py`, `etl.py`, `fixed/`), while `execute_script` previously piped only `solve.sh` text into `bash -s` without staging `solution/` helpers.
+  - Updated `execute_script` (`prefix_pi.py`), `OracleSplitAgent` (`oracle_split.py`), `validate_split_k` (`validator.py`), and `RewindRunner` (`runner.py`) to tar helper files from `solution/` (excluding `solve.sh`), upload to `/tmp/.rewind_sol_<rand>/`, run `bash /tmp/.rewind_sol_<rand>/solve.sh`, and unconditionally `rm -rf /tmp/.rewind_sol_<rand>` in `finally` before workspace anti-cheat checks and solver startup.
+  - Added unit test `test_execute_script_stages_solution_helpers_without_solve_sh_and_cleans_up` (`tests/test_rewind_phase1.py`).
+- **Verification**: `ruff check` clean; `pytest -q tests/test_rewind*.py` passed (`145 passed`).
+- **Next step**:
+  - Sync to `a3` and re-run Test A on the 5 `k=0 < 0.25` tasks to verify real `k*>0` REWIND split rescues, then run live Test B (bottleneck-driven generation).

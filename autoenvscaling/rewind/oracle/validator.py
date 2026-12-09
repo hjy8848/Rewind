@@ -104,6 +104,7 @@ async def validate_split_k(
                 return await runner.run(task.path, spec, label=label)
 
     prefix, suffix = split_scripts(parsed, k)
+    solution_dir = str(task.path / "solution")
 
     # Step 1: Run prefix 0..k-1 and measure empty baseline score e_k.
     prefix_label = f"prefix-{k}"
@@ -113,7 +114,8 @@ async def validate_split_k(
             name="rewind-oracle-split",
             import_path="autoenvscaling.rewind.agents.oracle_split:OracleSplitAgent",
             kwargs={"mode": "prefix", "k": k, "prefix_b64": prefix,
-                    "prefix_timeout_sec": timeout, "strict_anti_cheat_check": strict},
+                    "prefix_timeout_sec": timeout, "strict_anti_cheat_check": strict,
+                    "solution_dir": solution_dir},
             timeout_sec=timeout + 10,
         )
         result = await run_trial(spec, f"rewind-{prefix_label}")
@@ -153,7 +155,8 @@ async def validate_split_k(
             import_path="autoenvscaling.rewind.agents.oracle_split:OracleSplitAgent",
             kwargs={"mode": "suffix", "k": k, "prefix_b64": prefix,
                     "suffix_b64": suffix,
-                    "prefix_timeout_sec": timeout, "strict_anti_cheat_check": strict},
+                    "prefix_timeout_sec": timeout, "strict_anti_cheat_check": strict,
+                    "solution_dir": solution_dir},
             timeout_sec=2 * timeout + 10,
         )
         result = await run_trial(spec, f"rewind-{suffix_label}")

@@ -278,6 +278,45 @@ async def test_bounded_runner_reserves_attempt_slots_within_limit():
     assert high_slots == 4
 
 
+async def test_execute_script_stages_solution_helpers_without_solve_sh_and_cleans_up(tmp_path):
+    import tarfile
+    from types import SimpleNamespace
+
+    from autoenvscaling.rewind.agents.prefix_pi import encode_script, execute_script
+
+    sol = tmp_path / "solution"
+    (sol / "sub").mkdir(parents=True)
+    (sol / "solve.sh").write_text("SECRET_FULL_ORACLE\n")
+    (sol / "helper.py").write_text("print('ok')\n")
+    (sol / "sub" / "cfg.txt").write_text("cfg\n")
+
+    uploaded = []
+    commands = []
+
+    class Env:
+        async def upload_file(self, src, dst):
+            with tarfile.open(src, "r:gz") as tf:
+                names = sorted(tf.getnames())
+            uploaded.append((names, dst))
+
+        async def exec(self, *, user=None, command="", timeout_sec=120):
+            commands.append(command)
+            return SimpleNamespace(return_code=0, stdout="ok", stderr="")
+
+    diag = tmp_path / "diag"
+    diag.mkdir()
+    ok = await execute_script(Env(), encode_script("", "echo hi\n"), diag, "prefix", 30,
+                              solution_dir=str(sol))
+    assert ok is True
+    assert len(uploaded) == 1
+    names, dst = uploaded[0]
+    assert "solve.sh" not in names
+    assert "helper.py" in names
+    assert "sub/cfg.txt" in names
+    assert dst.startswith("/tmp/.rewind_sol_")
+    assert commands[-1].startswith("rm -rf /tmp/.rewind_sol_")
+
+
 def test_rollout_estimate_and_one_neutral_point_for_at_most_15_tasks():
     args = SimpleNamespace(k0_only=False, sample_size=40, neutral_ab=True,
                            k0_rollouts=8, positive_k_rollouts=8)
