@@ -10,12 +10,16 @@ Shared operational notes across agents. **Never commit API keys or secrets here.
   - `a3` currently has **no `docker0` default bridge** (14 other users' containers are running with `live-restore: false`, so do **NOT** restart `dockerd`).
   - Dedicated bridge `rewind-net` is created on `a3`. Always export `REWIND_DOCKER_NETWORK=rewind-net` and `DOCKER_CONFIG=/root/hejingyu/.docker`.
   - `SharedEpisodeRunner` uses `NetworkedDockerBackend` (`--network rewind-net`) AND starts a host-side `DockerTaskService` (`autoenvscaling/rewind/training/docker_task_service.py`) bound to `rewind-net`'s gateway IP, injecting `AES_APPTAINER_TASK_SERVICE=http://<gw>:<port>` so both `aes-validate` and `solver_model` inside Docker proposer containers execute real Harbor trials on the host without exposing `/var/run/docker.sock`.
-  - `a3`'s `.venv` `harbor/environments/docker/docker-compose-build.yaml` is configured to reuse external `rewind-net` (prevents exhausting Docker's IPv4 subnet pool) and `build: network: host`.
+  - `a3`'s `.venv` `harbor/environments/docker/docker-compose-{build,prebuilt}.yaml` are configured to reuse external `rewind-net` (prevents exhausting Docker's IPv4 subnet pool) and `build: network: host`.
+  - `a3` offline Harbor `.venv` patches (to avoid `github.com`/`registry-1.docker.io` timeouts):
+    - `harbor/analyze/check-task-template/task.toml`: `docker_image = "litecoder-base:latest"` (also tagged local `python:3.13-slim-bookworm` → `python:3.13-slim`).
+    - `harbor/agents/installed/pi.py`: skips `nvm`/`npm` install when `command -v pi` succeeds; otherwise uploads host tarball `/root/hejingyu/cache/node-pi.tar.gz` (383 MB, extracted from `litecoder-base:latest` `/opt/node`) and symlinks `node`/`npm`/`npx`/`pi` into `/usr/local/bin/`. Also makes `. ~/.nvm/nvm.sh` optional.
+    - Local TB 2.1 contamination dataset: `/root/hejingyu/datasets/tb21-instructions` (89 tasks; export `AES_VALIDATION_HELDOUT_DATASET=/root/hejingyu/datasets/tb21-instructions` and `LITELLM_LOCAL_MODEL_COST_MAP=True`).
   - `docker compose v2.29.7` is installed at `/root/hejingyu/.docker/cli-plugins/docker-compose`.
 - **Prebuilt images on `a3`**:
   - `ghcr.io/msr-orchard/autoenvscaling-proposer:latest` (2.11 GB, built with `pi 0.80.6`, `harbor 0.23.0`, pinned `create-task` skill, `solver_model`).
   - `litecoder-base:latest` (`ubuntu:24.04` + `uv` + `/opt/openhands-venv` + `node v22.19.0` + `pi 0.80.6`).
-  - `python:3.12-slim` (tagged from `public.ecr.aws/docker/library/python:3.12-slim`), `ubuntu:24.04`, `rewind-py312-pi:latest`.
+  - `python:3.12-slim` (tagged from `public.ecr.aws/docker/library/python:3.12-slim`), `python:3.13-slim` (tagged from `python:3.13-slim-bookworm`), `ubuntu:24.04`, `rewind-py312-pi:latest`.
 - **Model IDs on `a3` LiteLLM gateway (`http://a3.zjureal.com:18010/v1`)**:
   - `dashscope/qwen3-30b-a3b` returns HTTP 404 (stale alias). Use **`dashscope/qwen3.5-35b-a3b`** (verified HTTP 200 via wildcard route) for Solver, and **`DeepSeek-V4.1-Flash`** for Proposer.
   - Harbor Docker backend requires `SolverEndpoint.public_network = True` (`network_mode='allowlist'` is unsupported by Docker).
@@ -28,7 +32,11 @@ Shared operational notes across agents. **Never commit API keys or secrets here.
 - **GitHub connectivity**:
   - Direct TLS pulls from `github.com` on `a3` may fail; sync via local `git bundle` pushed over SSH or a proxy.
 
-## 2. Local macOS Workspace (`/Users/spring/Desktop/compound/Rewind`)
+## 2. Huawei Cloud CPU Server `a2` (`120.46.85.130`)
+- **Access**: Passwordless SSH configured via `~/.ssh/lab_ed25519` (`ssh a2` / `ssh a3` aliases in local `~/.ssh/config`).
+- **Hardware / Usage (observed 2026-12-09)**: 88 threads (`load ~38`), 376 GB RAM (~130 GB available; ~62 running containers including OSWorld/CADWorld QEMU VMs and `wuhang-hweval`), `/` 183 GB free, 4 unmounted 744G SSDs (`sdf`, `sdg`, `sdi`, `sdj`). Organize files under `/root/hejingyu`; never disturb running services or other users' containers.
+
+## 3. Local macOS Workspace (`/Users/spring/Desktop/compound/Rewind`)
 - **Python**: `.venv` (Python 3.12.16 via `uv`). Run lint/tests with `.venv/bin/ruff check autoenvscaling/rewind tests/test_rewind*.py` and `.venv/bin/pytest -q`.
 - **RSI checkout**: `/Users/spring/RSI/Rewind` can reuse the Python 3.12 environment above. Set `PYTHONPATH` to the RSI checkout and put the existing `.venv/bin` on `PATH` so test subprocesses also use Python 3.12 and its installed tools.
 - **GitHub access**: On 2026-12-09, local port `65533` refused connections. Clash Verge's active HTTP mixed proxy at `127.0.0.1:7897` reached GitHub. Check the active port before reuse.
@@ -36,9 +44,9 @@ Shared operational notes across agents. **Never commit API keys or secrets here.
 - **Rewind Viewer frontend**: Vite 6 CLI hangs on Node v26.8.2 when loading config files. Always build via `node viewer/scripts/build.mjs` (programmatic `build({ configFile: false, ... })`, ~1.8s).
 - **Secrets**: `~/.config/rewind/litellm.env` and `/Users/spring/Desktop/compound/Rewind/.env` (both `chmod 600`, gitignored).
 
-## 3. Lab GPU / NPU Notes
+## 4. Lab GPU / NPU Notes
 - **`npu-29` vLLM (`127.0.0.1:18529`, `Qwen/Qwen3.5-9B`)**: Returned `400 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser` unless vLLM is launched with auto tool choice enabled.
 
-## 4. Training & Inference Architecture Notes
+## 5. Training & Inference Architecture Notes
 - **Miles bridge rollout data** stores conversation turns. Miles re-tokenizes them and computes behavior log probabilities on the current actor, so training reuses calibration trajectories only when the policy version matches.
 - **B1 proposer pilot concurrency** uses `--concurrency` for proposer chains and host validation/calibration trials.

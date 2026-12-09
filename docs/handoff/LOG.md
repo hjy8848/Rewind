@@ -73,3 +73,18 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - `Count confirmed REWIND practice and bound bottleneck waits` builds on `90fa4f6`. The updated Miles patch confirms practice after batch trimming, actor training, and weight publication. A parent is released when no active exercise remains or a training or retest wait reaches its step limit.
 - Full pytest passed with 471 tests and 19 skips. The local Docker round-trip and a `dashscope/qwen3.5-35b-a3b` authoring smoke passed. The candidate's verifier rejected the empty state and the parent's segment, and accepted its own reference solution.
 - Apply the current Miles patch before enabling bottleneck mode on the worker. Run the live RL smoke once a training allocation is available.
+
+---
+
+## 2026-12-09 21:18 — Gemini (10+10 B1 proposer pilot + no-rubric B1 calibration complete)
+- **What changed**:
+  - Updated `docs/handoff/ENVIRONMENT.md` with `a3` offline Harbor `.venv` patches (`check-task-template/task.toml`, `pi.py` offline `/root/hejingyu/cache/node-pi.tar.gz` upload, `docker-compose-prebuilt.yaml`, local TB 2.1 contamination dataset) and `a2` (`120.46.85.130`) SSH/hardware notes.
+- **Completed 10+10 B1 Proposer Pilot on `a3`** (`DeepSeek-V4.1-Flash` proposer, `dashscope/qwen3.5-35b-a3b` solver, `persist_state=false`, `seed=0`, logs `a3:/root/hejingyu/runs/b1-pilot-clean-20261209_010405/{off,on}.log`):
+  - **Full pipeline (with `rubric_review`)** (`a3:/root/hejingyu/runs/pilot_b1_solver_{off,on}/pilot_summary.json`):
+    - **Group A (`solver_off`)**: 10 episodes (18 attempts), `admitted = 0/10`, `timeouts = 4/10 (40%)`, wall-time median `2315.5s` / mean `2690.1s`, API tokens `2,889,472` (`1,925,386` prompt + `964,086` completion), `solver_tool = 0`, ledger `6.29 GPU-h / 96 rollouts`. 1/10 passed full validation (`pcap-exfil-recovery`) → calibration `mean=0.000` (`too_hard`). Attempt failures: `rubric_review` criteria `10`, `rewind_shared_validation` `3`, `rubric_review` infra (`ApiRateLimitError`/missing file/1800s timeout) `3`, `task_files` `1`.
+    - **Group B (`solver_on`)**: 10 episodes (17 attempts), `admitted = 0/10`, `timeouts = 3/10 (30%)`, wall-time median `4620.3s` / mean `3947.6s`, API tokens `3,898,142` (`2,472,634` prompt + `1,425,508` completion), `solver_tool = 34 calls / 125 rollouts / 14,078.9s`, ledger `7.97 GPU-h / 226 rollouts`. 1/10 passed full validation (`recover-crashed-store`) → calibration `mean=0.219` (`too_hard`). Attempt failures: `rubric_review` criteria `11`, `rubric_review` infra `3`, `task_files` `1`, no validation `1`.
+  - **Post-hoc B1 calibration (`mode="filter_only"`) on the 10+10 hard-validated tasks (skipping `rubric_review`)** (`a3:/root/hejingyu/runs/pilot-b1-norubric-cal/results.jsonl`):
+    - **Group A (`solver_off`)**: **4 / 10 admitted (40.0%)** (`c-build-release-pipeline` 0.591, `ssh-bastion-policy-engine` 0.490, `nginx-secure-proxy` 0.346, `mini-vm-debug` 0.450); `too_hard = 5/10`; `too_easy = 1/10`; mean solver score across 10 tasks = `0.291`.
+    - **Group B (`solver_on`)**: **2 / 10 admitted (20.0%)** (`png-lsb-cipher-recovery` 0.318, `debug-cron-scheduler` 0.592); `too_hard = 1/10`; `too_easy = 7/10`; mean solver score across 10 tasks = `0.709`.
+- **Next step**:
+  - Decide proposer/rubric configuration (`disable_solver_tool`, `rubric_review`) and move to NPU (8× Ascend 910B3 DP=8 `Qwen3.5-9B`) + `a3`/`a2` high-concurrency RL runs.
