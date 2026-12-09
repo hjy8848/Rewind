@@ -1,4 +1,4 @@
-"""Run a prepared REWIND training pool through upstream SelfPlayLoop and Miles."""
+"""Run a prepared REWIND training pool through upstream SelfPlayLoop."""
 
 import argparse
 import asyncio
@@ -54,6 +54,7 @@ from autoenvscaling.selfplay.trainer import FixedEndpointTrainer
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.training.miles.bridge import MilesBridgeTrainer
 from autoenvscaling.training.miles.launcher import latest_checkpoint
+from autoenvscaling.training.verl.bridge import VerlBridgeTrainer
 from autoenvscaling.trajectories.export import write_jsonl_atomic
 from autoenvscaling.trajectories.schema import SolverTrajectory, Turn
 from autoenvscaling.validation.harbor_runner import HarborRunner
@@ -205,8 +206,8 @@ class BudgetedLoop(SelfPlayLoop):
             return SolverBatch()
         if self.bottleneck is not None:
             self.bottleneck.check_training_waits(step - 1)
-            if isinstance(self.trainer, MilesBridgeTrainer):
-                self.trainer.solver_step = step
+        if isinstance(self.trainer, MilesBridgeTrainer) and self.trainer.confirm_updates:
+            self.trainer.solver_step = step
         original_extras = self.config.oversample_envs
         if self.adaptive_oversampling and self.recent_batches:
             kept = sum(kept for kept, _ in self.recent_batches)
@@ -315,7 +316,9 @@ def _build_trainer(args, config: dict, *, confirm_updates=False):
     if args.dry_run_steps is not None:
         return FixedEndpointTrainer(SolverEndpoint.from_env(), out_dir=args.out / "batches")
     if not args.bridge_dir:
-        raise ValueError("live RL requires --bridge-dir for a configured Miles worker")
+        raise ValueError("live RL requires --bridge-dir for a configured training worker")
+    if config.get("trainer_backend") == "verl":
+        return VerlBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url)
     return MilesBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url,
                               confirm_updates=confirm_updates)
 
@@ -497,10 +500,11 @@ async def run(args, config):
     if bottleneck is not None:
         bottleneck.restore_staircase(rollout_revisions)
     restore_generated(args.out / "generated_tasks.jsonl", bridge)
-    if bottleneck is not None and isinstance(trainer, MilesBridgeTrainer):
+    if isinstance(trainer, MilesBridgeTrainer) and trainer.confirm_updates:
         receipt = await trainer.recover_update(loop.state.solver_steps)
         if receipt is not None:
-            bottleneck.on_solver_update(**receipt)
+            if bottleneck is not None:
+                bottleneck.on_solver_update(**receipt)
             if receipt["step"] > loop.state.solver_steps:
                 loop.state.solver_steps = receipt["step"]
                 loop.state.save(loop.state_path)
@@ -558,7 +562,8 @@ def main(argv=None):
     cli.add_argument("--solver-tools", required=True, type=Path)
     cli.add_argument("--dry-run-steps", type=int)
     cli.add_argument("--steps", type=int, default=288)
-    cli.add_argument("--bridge-dir", type=Path, help="Miles bridge directory for the configured worker")
+    cli.add_argument("--bridge-dir", type=Path, help="Shared control directory for the configured worker")
+    cli.add_argument("--trainer-backend", choices=("verl", "miles"))
     cli.add_argument("--public-base-url")
     cli.add_argument("--collect-sft", action="store_true")
     cli.add_argument("--teacher-attempts", type=int, default=4)
@@ -577,6 +582,8 @@ def main(argv=None):
                     "use_neutral_prompt", False
                 )}}
             config = overlay(config, overrides)
+        if args.trainer_backend:
+            config["trainer_backend"] = args.trainer_backend
         return asyncio.run(run(args, config))
     except ValueError as error:
         cli.error(str(error))

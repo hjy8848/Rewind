@@ -639,6 +639,7 @@ def test_assignment_render_and_config_overlay_preserve_defaults():
     original = train.load_training_config(root / "base.toml", root / "exp_rewind.toml")
     enabled = train.load_training_config(root / "base.toml", root / "bottleneck.toml")
     assert original["bottleneck"]["enabled"] is False
+    assert enabled.pop("trainer_backend") == "verl"
     original["bottleneck"]["enabled"] = True
     assert original == enabled
 

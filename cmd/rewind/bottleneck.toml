@@ -1,4 +1,5 @@
 extends = "exp_rewind.toml"
+trainer_backend = "verl"
 
 [bottleneck]
 enabled = true

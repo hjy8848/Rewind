@@ -96,3 +96,11 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - `Prioritize REWIND bottlenecks and support rollout practice counts` reserves two solver-batch slots by default. Retesting parents go first, followed by active exercises rotated across bottlenecks. The existing weighted sampler fills the rest of the batch.
 - Trainers can provide an update receipt. For a trainer without one, scored rollout groups with reward variance earn practice credit, marked `rollout_variance` in the journal. Admission events include the exercise's initial `k_star` and `n_steps`.
 - Full pytest passed with 474 tests and 19 skips. The 256-task, 16-groups-per-step fixture unlocked the parent at step 3. Run the live RL smoke when a training allocation is available.
+
+---
+
+## 2026-12-09 — Codex, rewind-phase-2-3
+
+- `Add Ascend veRL worker for Rewind` makes veRL 0.9.1 the default in `cmd/rewind/bottleneck.toml`. The single-node FSDP2 worker uses the precomputed group-centered advantages and Rewind's binary-TV DPPO loss. It confirms the trained groups after checkpointing and publishing weights.
+- Local pytest passed with 479 tests and 19 skips. The DPPO gradient check passed with PyTorch. SSH to `npu-29` timed out, so the real single-step Ascend run remains pending.
+- Worker and controller commands are in `cmd/rewind/VERL.md`. Use a shared bridge path and a fresh checkpoint directory for the first smoke.

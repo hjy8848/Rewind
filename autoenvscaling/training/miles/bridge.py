@@ -31,6 +31,15 @@ from typing import Any
 
 from autoenvscaling.calibration.solver import SolverEndpoint
 from autoenvscaling.selfplay.trainer import StepHandle
+from autoenvscaling.training.batch_bridge import (
+    STOP_FILE,
+    batch_path,
+    confirm_training_update,
+    ready_path,
+    update_receipt_path,
+    wait_for_batch,
+    write_ready,
+)
 from autoenvscaling.trajectories.export import (
     RLGroup,
     read_jsonl,
@@ -38,20 +47,12 @@ from autoenvscaling.trajectories.export import (
     write_jsonl_atomic,
 )
 
-STOP_FILE = "stop.json"
+__all__ = [
+    "STOP_FILE", "MilesBridgeTrainer", "batch_path", "confirm_training_update", "pending_ready",
+    "ready_path", "stage_update_receipt", "update_receipt_path", "wait_for_batch", "write_ready",
+]
+
 _READY_RE = re.compile(r"^ready_(\d+)\.json$")
-
-
-def ready_path(control_dir: Path, rollout_id: int) -> Path:
-    return Path(control_dir) / f"ready_{rollout_id:06d}.json"
-
-
-def batch_path(control_dir: Path, rollout_id: int) -> Path:
-    return Path(control_dir) / f"batch_{rollout_id:06d}.jsonl"
-
-
-def update_receipt_path(control_dir: Path, rollout_id: int) -> Path:
-    return Path(control_dir) / f"confirmed_update_{rollout_id:06d}.jsonl"
 
 
 def stage_update_receipt(control_dir: Path, rollout_id: int, samples: Sequence[Any]) -> None:
@@ -63,37 +64,6 @@ def stage_update_receipt(control_dir: Path, rollout_id: int, samples: Sequence[A
     ))
     write_jsonl_atomic(update_receipt_path(control_dir, rollout_id).with_suffix(".pending"),
                        [{"update_index": rollout_id, "step": step, "group_ids": group_ids}])
-
-
-def confirm_training_update(control_dir: Path, rollout_id: int) -> None:
-    receipt = update_receipt_path(control_dir, rollout_id)
-    staged = receipt.with_suffix(".pending")
-    if staged.exists():
-        staged.replace(receipt)
-
-
-# ---- the Miles side (synchronous; runs inside Miles' rollout manager) --------------------------
-def write_ready(control_dir: Path, rollout_id: int, router_url: str) -> None:
-    path = ready_path(control_dir, rollout_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"rollout_id": rollout_id, "router_url": router_url, "time": time.time()}))
-    tmp.replace(path)
-
-
-def wait_for_batch(control_dir: Path, rollout_id: int, *, poll_s: float = 5.0,
-                   timeout_s: float | None = None) -> list[dict[str, Any]] | None:
-    """Block until the batch for `rollout_id` exists. Returns None if the loop stopped instead."""
-    deadline = None if timeout_s is None else time.monotonic() + timeout_s
-    batch = batch_path(control_dir, rollout_id)
-    while True:
-        if batch.exists():
-            return read_jsonl(batch)
-        if (Path(control_dir) / STOP_FILE).exists():
-            return None
-        if deadline is not None and time.monotonic() > deadline:
-            raise TimeoutError(f"no batch for rollout {rollout_id} in {control_dir} after {timeout_s}s")
-        time.sleep(poll_s)
 
 
 # ---- the loop side -------------------------------------------------------------------------------
@@ -115,6 +85,8 @@ class MilesBridgeTrainer:
     share its network.
     """
 
+    worker_name = "Miles"
+
     def __init__(self, control_dir: Path, *, model: str = "policy", public_base_url: str | None = None,
                  api_key_env: str = "AES_SOLVER_API_KEY", poll_s: float = 5.0,
                  timeout_s: float | None = None, confirm_updates: bool = False):
@@ -130,9 +102,9 @@ class MilesBridgeTrainer:
         self.solver_step: int | None = None
         self._outstanding: StepHandle | None = None
 
-    def _endpoint(self, router_url: str) -> SolverEndpoint:
+    def _endpoint(self, router_url: str, model: str) -> SolverEndpoint:
         base = self.public_base_url or f"{router_url.rstrip('/')}/v1"
-        return SolverEndpoint(base_url=base, model=self.model, api_key_env=self.api_key_env)
+        return SolverEndpoint(base_url=base, model=model, api_key_env=self.api_key_env)
 
     async def acquire(self) -> StepHandle:
         if self._outstanding is not None:
@@ -143,10 +115,12 @@ class MilesBridgeTrainer:
             if pending:
                 rollout_id = pending[0]
                 info = json.loads(ready_path(self.control_dir, rollout_id).read_text())
-                self._outstanding = StepHandle(rollout_id, self._endpoint(info["router_url"]))
+                self._outstanding = StepHandle(
+                    rollout_id, self._endpoint(info["router_url"], info.get("model", self.model))
+                )
                 return self._outstanding
             if deadline is not None and time.monotonic() > deadline:
-                raise TimeoutError(f"Miles did not ask for a batch within {self.timeout_s}s")
+                raise TimeoutError(f"{self.worker_name} did not ask for a batch within {self.timeout_s}s")
             await asyncio.sleep(self.poll_s)
 
     async def submit(self, handle: StepHandle, groups: Sequence[RLGroup], *, role: str) -> None:
@@ -175,7 +149,9 @@ class MilesBridgeTrainer:
         receipt = update_receipt_path(self.control_dir, update_index)
         while not receipt.is_file():
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"Miles did not confirm solver update {update_index} in {self.control_dir}")
+                raise TimeoutError(
+                    f"{self.worker_name} did not confirm solver update {update_index} in {self.control_dir}"
+                )
             await asyncio.sleep(self.poll_s)
 
     async def recover_update(self, completed_step: int) -> dict | None:

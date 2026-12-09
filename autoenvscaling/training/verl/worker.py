@@ -1,0 +1,128 @@
+"""Drive veRL 0.9.1's FSDP2 actor from Rewind's scored, synchronous batches."""
+
+import json
+from math import isfinite
+from pathlib import Path
+from urllib.request import urlopen
+
+from autoenvscaling.training.batch_bridge import (
+    confirm_training_update,
+    update_receipt_path,
+    wait_for_batch,
+    write_ready,
+)
+from autoenvscaling.trajectories.export import write_jsonl_atomic
+
+_ASSISTANT = "<|im_start|>assistant\n"
+_END = "<|im_end|>"
+
+
+def encode_row(tokenizer, row, max_tokens):
+    messages = row["messages"]
+    rendered = tokenizer.apply_chat_template(messages, tools=row.get("tools"), tokenize=False)
+    spans = []
+    cursor = 0
+    while (header := rendered.find(_ASSISTANT, cursor)) != -1:
+        start = header + len(_ASSISTANT)
+        end = rendered.index(_END, start) + len(_END)
+        spans.append((start, end))
+        cursor = end
+    if not spans or len(spans) != sum(message["role"] == "assistant" for message in messages):
+        raise ValueError("Rewind's veRL worker requires a Qwen ChatML template with one block per assistant turn")
+    encoded = tokenizer(rendered, add_special_tokens=False, return_offsets_mapping=True)
+    ids = encoded["input_ids"]
+    if len(ids) > max_tokens:
+        return None
+    offsets = encoded["offset_mapping"]
+    split = next(i for i, (_, end) in enumerate(offsets) if end > spans[0][0])
+    response_mask = [
+        int(any(end > left and start < right for left, right in spans))
+        for start, end in offsets[split:]
+    ]
+    return ids[:split], ids[split:], response_mask
+
+
+def training_batch(tokenizer, rows, *, max_tokens, ranks):
+    """Return the veRL tensor fields, plus real groups with a policy gradient."""
+    samples = []
+    group_ids = {}
+    for row in rows:
+        encoded = encode_row(tokenizer, row, max_tokens)
+        if encoded is not None:
+            prompt, response, mask = encoded
+            samples.append((prompt, response, mask, row["advantage"]))
+            if row["advantage"] != 0 and any(mask):
+                group_ids[row["group_id"]] = None
+    if not group_ids:
+        raise ValueError("no trainable Rewind groups fit the veRL worker's context limit")
+    pad = (-len(samples)) % ranks
+    # Duplicate real input tokens for collective alignment and give those rows zero loss.
+    prompt, response, mask, _ = samples[0]
+    samples.extend([(prompt, response, [0] * len(mask), 0.0)] * pad)
+    prompt_width = max(len(prompt) for prompt, _, _, _ in samples)
+    response_width = max(len(response) for _, response, _, _ in samples)
+    fields = {key: [] for key in ("prompts", "responses", "input_ids", "attention_mask",
+                                  "position_ids", "response_mask", "advantages", "returns")}
+    pad_id = tokenizer.pad_token_id
+    if pad_id is None:
+        raise ValueError("veRL bridge requires a tokenizer pad token")
+    for prompt, response, mask, advantage in samples:
+        left, right = prompt_width - len(prompt), response_width - len(response)
+        prompts = [pad_id] * left + prompt
+        responses = response + [pad_id] * right
+        attention = [0] * left + [1] * (len(prompt) + len(response)) + [0] * right
+        mask = mask + [0] * right
+        adv = [advantage * keep for keep in mask]
+        for key, value in zip(fields, (prompts, responses, prompts + responses, attention,
+                                      [0] * left + list(range(len(prompt) + len(response))) + [0] * right,
+                                      mask, adv, adv), strict=True):
+            fields[key].append(value)
+    return fields, list(group_ids)
+
+
+def run_updates(trainer, control_dir: Path, *, model, max_tokens, ranks, token_budget):
+    import torch
+    from verl import DataProto
+    from verl.utils.metric import reduce_metrics
+
+    trainer.global_steps = 0
+    trainer._load_checkpoint()
+    trainer.checkpoint_manager.update_weights(trainer.global_steps)
+    if trainer.global_steps:
+        # Recover an update interrupted after its checkpoint and before weight publication.
+        confirm_training_update(control_dir, trainer.global_steps - 1)
+    replica = trainer.llm_server_manager.get_replicas()[0]
+    router_url = "http://" + replica.server_address
+    if model is None:
+        with urlopen(router_url + "/v1/models", timeout=10) as response:
+            [available] = json.load(response)["data"]
+        model = available["id"]
+    for index in range(trainer.global_steps, trainer.total_training_steps):
+        write_ready(control_dir, index, router_url, model=model)
+        rows = wait_for_batch(control_dir, index)
+        if rows is None:
+            return
+        step = rows[0]["solver_step"]
+        if step != index + 1 or any(row["role"] != "solver" for row in rows):
+            raise ValueError(f"veRL expected solver step {index + 1}, got {step}")
+        fields, group_ids = training_batch(trainer.tokenizer, rows, max_tokens=max_tokens, ranks=ranks)
+        batch = DataProto.from_dict(tensors={
+            key: torch.tensor(values, dtype=torch.float32 if key in {"advantages", "returns"} else torch.long)
+            for key, values in fields.items()
+        }, meta_info={"global_token_num": [sum(mask) for mask in fields["attention_mask"]]})
+        if sum(batch.meta_info["global_token_num"]) > token_budget:
+            raise ValueError("Rewind batch exceeds the veRL worker's per-update token budget")
+        trainer.checkpoint_manager.sleep_replicas()
+        old_log_prob, _ = trainer._compute_old_log_prob(batch)
+        batch = batch.union(old_log_prob)
+        trainer.config.actor_rollout_ref.actor.ppo_mini_batch_size = len(fields["prompts"])
+        result = trainer._update_actor(batch)
+        metrics = reduce_metrics(result.meta_info["metrics"])
+        if not isfinite(metrics["actor/grad_norm"]):
+            raise RuntimeError(f"veRL skipped Rewind update {step} with a non-finite gradient norm")
+        trainer.global_steps = step
+        pending = update_receipt_path(control_dir, index).with_suffix(".pending")
+        write_jsonl_atomic(pending, [{"update_index": index, "step": step, "group_ids": group_ids}])
+        trainer._save_checkpoint()
+        trainer.checkpoint_manager.update_weights(step)
+        confirm_training_update(control_dir, index)
