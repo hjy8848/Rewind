@@ -128,6 +128,9 @@ def generate_rollout(args: Any, rollout_id: int, data_source: Any, evaluation: b
 
     max_tokens = getattr(args, "rollout_max_context_len", None) or args.seq_length
     encoded = encode_rows(rows, _encoder(args), max_tokens)
+    if (step := rows[0].get("solver_step")) is not None:
+        for item in encoded:
+            item["metadata"]["solver_step"] = step
     groups = []
     for members in group_encoded(encoded):
         group = []

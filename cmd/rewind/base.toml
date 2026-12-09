@@ -46,6 +46,7 @@ exercises_per_bottleneck = 3
 max_new_per_round = 8
 extra_capacity = 16
 retest_after_groups = 4
+max_training_wait_steps = 16
 max_retests = 2
 max_depth = 1
 waiting_weight = 0.15

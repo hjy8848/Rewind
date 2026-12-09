@@ -53,6 +53,10 @@ Four modes:
   loop's `schedule` subcommand prints the `--num-rollout` to use. Sandboxes must be able to reach
   the router: pass `--public-base-url` to the loop when they run elsewhere (for example on
   Modal) and the router is exposed through a tunnel.
+  REWIND's bottleneck mode requires the current patch on Miles' synchronous `train.py`.
+  The worker confirms each numbered batch after actor training and weight publication, including
+  the final update. The confirmation lists solver groups with nonzero training signal after
+  tokenization and Miles' final batch trimming. A fixed-endpoint dry run does not earn practice credit.
 - **carry**. The paper's solver-training loop (`autoenvscaling/training/carry/`,
   `--preset carry-solver`). Miles samples environments from a pool export, runs Pi in a sandbox
   per episode through the recording proxy (`python -m autoenvscaling.training.carry proxy`),

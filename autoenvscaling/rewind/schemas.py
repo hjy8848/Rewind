@@ -211,6 +211,9 @@ class BottleneckRecord(JsonRecord):
     ] = "pending"
     exercise_task_ids: list[str] = Field(default_factory=list)
     exercise_groups_trained: NonNegativeInt = 0
+    phase_started_step: NonNegativeInt = 0
+    last_training_update: NonNegativeInt | None = None
+    unresolved_reason: str | None = None
     retests: NonNegativeInt = 0
     retest_results: list[dict] = Field(default_factory=list)
     api_cost_usd: NonNegativeFloat = 0.0

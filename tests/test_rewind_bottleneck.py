@@ -16,7 +16,7 @@ from autoenvscaling.config import Settings
 from autoenvscaling.pool import ACTIVE, RESERVE
 from autoenvscaling.proposer.assignment import render_assignment
 from autoenvscaling.proposer.episode import EpisodeLayout
-from autoenvscaling.results import CheckResult, ValidationReport
+from autoenvscaling.results import CalibrationReport, CheckResult, ValidationReport
 from autoenvscaling.rewind.agents.oracle_split import OracleSplitAgent
 from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind.oracle.step_parser import parse_task
@@ -30,6 +30,8 @@ from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
 from autoenvscaling.sandbox.base import ExecResult
 from autoenvscaling.selfplay.loop import FRONTIER, LoopConfig
 from autoenvscaling.tasks import HarborTask
+from autoenvscaling.training.miles import bridge as miles_bridge
+from autoenvscaling.training.miles.rollout import encode_rows
 from autoenvscaling.trajectories.schema import (
     Assignment,
     ProposerTrajectory,
@@ -220,10 +222,10 @@ async def test_exercise_groups_trigger_parent_retests_through_rollout_bridge(tmp
     bid = assignment.extra["bottleneck_id"]
     first = exercise(bridge, manager, assignment, tmp_path, "first")
     second = exercise(bridge, manager, assignment, tmp_path, "second")
-    manager.on_exercise_result(bid, first.task_id, True, sample=0)
-    manager.on_exercise_result(bid, None, False, sample=1)
+    manager.on_exercise_result(bid, first.task_id, True, sample=0, step=7)
+    manager.on_exercise_result(bid, None, False, sample=1, step=7)
     assert manager.records[bid].status == "generating"
-    manager.on_exercise_result(bid, second.task_id, True, sample=2)
+    manager.on_exercise_result(bid, second.task_id, True, sample=2, step=7)
     assert manager.records[bid].status == "training"
 
     async def draw(entry, task, n, endpoint, k, *, phase):
@@ -235,13 +237,18 @@ async def test_exercise_groups_trigger_parent_retests_through_rollout_bridge(tmp
     await bridge.review_fn(first, bridge.pool.task(first), None)
     assert manager.records[bid].exercise_groups_trained == 0
     for index in range(manager.cfg.max_retests):
-        for practiced in (first, second, first):
+        for batch, practiced in enumerate((first, second, first, second)):
+            step = 8 + index * 4 + batch
             await bridge.rollout_fn(practiced, bridge.pool.task(practiced), 2, None)
+            assert manager.records[bid].exercise_groups_trained == batch
+            if batch < 3:
+                manager.on_solver_update(step - 1, step, [practiced.task_id])
         assert manager.records[bid].status == "training"
-        await bridge.rollout_fn(second, bridge.pool.task(second), 2, None)
+        manager.on_solver_update(step - 1, step, [second.task_id])
         assert manager.records[bid].status == "retesting"
         assert state.sampling_weight == 0.63 and state.rewind_cooldown == 0
         assert bridge.staircase.sample_rollout_k(state, Random(0)) == (1, False)
+        bridge.policy_version = lambda completed=step: completed
         await bridge.rollout_fn(parent, bridge.pool.task(parent), 4, None)
         if passes:
             assert manager.records[bid].status == "unlocked" and state.k_star == 1
@@ -261,18 +268,41 @@ async def test_exercise_groups_trigger_parent_retests_through_rollout_bridge(tmp
     assert load_jsonl_rows(bridge.journal)[-1]["depth"] == 0
 
 
-def test_parent_retest_survives_inflight_primary_group(tmp_path):
-    cfg = BottleneckConfig(enabled=True, exercises_per_bottleneck=1, retest_after_groups=1)
-    bridge, manager, parent = make_bridge(tmp_path, cfg, start=1)
+@pytest.mark.parametrize("scenario", ["reserve", "retired", "training_timeout", "retest_timeout"])
+def test_bottleneck_releases_parent_after_exercise_unavailability_or_wait_limit(tmp_path, scenario):
+    cfg = BottleneckConfig(enabled=True, exercises_per_bottleneck=1, retest_after_groups=2,
+                           max_training_wait_steps=3, extra_capacity=int(scenario != "reserve"))
+    bridge, manager, parent = make_bridge(tmp_path, cfg)
     state = trigger(bridge, parent)
     [assignment] = manager.take_pending(1)
+    bid = assignment.assignment_id
     child = exercise(bridge, manager, assignment, tmp_path, "exercise")
-    manager.on_exercise_result(assignment.assignment_id, child.task_id, True, sample=0)
-    state.consecutive_low = 1
-    manager.on_group(child.task_id)
-    update(bridge, state, [0.0, 0.0], primary=True, k=1)
-    assert state.k_star == 3
-    assert bridge.staircase.sample_rollout_k(state, Random(0)) == (0, False)
+    manager.on_exercise_result(bid, child.task_id, True, sample=0, step=7)
+    if scenario == "reserve":
+        assert child.status == RESERVE
+    elif scenario == "retired":
+        bridge.pool.apply_review({child.task_id: CalibrationReport(child.task_id, [0.0, 0.0])}, 8)
+    elif scenario == "training_timeout":
+        manager.on_solver_update(1, 8, [child.task_id])
+        manager.check_training_waits(9)
+        assert manager.records[bid].status == "training"
+        manager.on_solver_update(3, 10, [parent.task_id])
+    else:
+        manager.on_solver_update(1, 8, [child.task_id])
+        manager.on_solver_update(2, 9, [child.task_id])
+        assert state.pending_probe_k == 1
+        manager.check_training_waits(11)
+        assert manager.records[bid].status == "retesting"
+        manager.check_training_waits(12)
+    record = manager.records[bid]
+    assert record.status == "unresolved"
+    assert record.unresolved_reason == {
+        "reserve": "no_active_exercises", "retired": "no_active_exercises",
+        "training_timeout": "training_wait_exhausted", "retest_timeout": "retest_wait_exhausted",
+    }[scenario]
+    assert state.bottleneck_id is None and state.sampling_weight == 1.0
+    assert state.pending_probe_k is None
+    assert load_jsonl_rows(manager.events_path)[-1]["reason"] == record.unresolved_reason
 
 
 def test_capacity_and_generation_failure_restore_parent(tmp_path):
@@ -288,10 +318,71 @@ def test_capacity_and_generation_failure_restore_parent(tmp_path):
             for name in ("one", "two", "three")] == [ACTIVE, ACTIVE, RESERVE]
     assert bridge.pool.capacity == 1
     for sample in range(cfg.exercises_per_bottleneck):
-        manager.on_exercise_result(assignment.assignment_id, None, False, sample=sample)
+        manager.on_exercise_result(assignment.assignment_id, None, False, sample=sample, step=7)
     assert manager.records[assignment.assignment_id].status == "generation_failed"
     assert state.bottleneck_id is None and state.sampling_weight == 0.7
     assert manager.take_pending(8) == []
+
+
+async def test_only_confirmed_trainable_groups_from_final_batch_count(tmp_path):
+    cfg = BottleneckConfig(enabled=True, exercises_per_bottleneck=5, retest_after_groups=2)
+    bridge, manager, parent = make_bridge(tmp_path, cfg)
+    trigger(bridge, parent)
+    [assignment] = manager.take_pending(1)
+    bid = assignment.assignment_id
+    constant, chosen, truncated, trimmed, surplus = [
+        exercise(bridge, manager, assignment, tmp_path, name)
+        for name in ("constant", "chosen", "truncated", "trimmed", "surplus")
+    ]
+    for sample, entry in enumerate((constant, chosen, truncated, trimmed, surplus)):
+        manager.on_exercise_result(bid, entry.task_id, True, sample=sample, step=0)
+    bridge.pool.sample = lambda n, rng, exclude: [constant, chosen, truncated, trimmed, surplus]
+    bridge.settings.selfplay.solver_envs_per_batch = 3
+    bridge.settings.selfplay.solver_rollouts_per_env = 2
+
+    async def draw(entry, task, n, endpoint, k, *, phase):
+        return [SolverTrajectory(f"{entry.task_id}-{i}", entry.task_id, "solver",
+                                 [Turn("user", "act"), Turn("assistant", str(i))],
+                                 reward=0.5 if entry == constant else float(i)) for i in range(n)], 30
+
+    bridge._draw = draw
+    control_dir = tmp_path / "control"
+    trainer = miles_bridge.MilesBridgeTrainer(control_dir, confirm_updates=True, poll_s=0.01, timeout_s=3)
+    loop = train.BudgetedLoop(
+        bridge.settings, LoopConfig(mode=FRONTIER, proposer_model="proposer", total_solver_steps=1),
+        trainer=trainer, pool=bridge.pool, run_dir=tmp_path, ledger=bridge.ledger, bottleneck=manager,
+        rollout_fn=bridge.rollout_fn,
+    )
+    miles_bridge.write_ready(control_dir, 4, "http://unused.test")
+    running = asyncio.create_task(loop.run())
+    rows = await asyncio.to_thread(miles_bridge.wait_for_batch, control_dir, 4, poll_s=0.01, timeout_s=3)
+    assert {row["group_id"] for row in rows} == {chosen.task_id, truncated.task_id, trimmed.task_id}
+    assert rows[0]["solver_step"] == 1
+    batches = [row for row in rows if row["group_id"] == chosen.task_id]
+    conversations = [row["messages"] for row in batches]
+
+    def encode(messages, tools):
+        return ([1, 2], [0, 1]) if messages in conversations else ([1, 2, 3], [0, 1, 1])
+
+    # Use distinct conversations so the encoder can remove the truncated environment.
+    for row in rows:
+        if row["group_id"] == truncated.task_id:
+            row["messages"] = [{"role": "assistant", "content": "too long"}]
+    encoded = encode_rows(rows, encode, max_tokens=2)
+    for item in encoded:
+        item["metadata"]["solver_step"] = rows[0]["solver_step"]
+    # Miles trims the final sample list after tokenization and before training.
+    miles_bridge.stage_update_receipt(control_dir, 4, [SimpleNamespace(**item) for item in encoded[:-2]])
+    assert not running.done() and loop.state.solver_steps == 0
+    assert manager.records[bid].exercise_groups_trained == 0
+    miles_bridge.confirm_training_update(control_dir, 4)
+    assert (await asyncio.wait_for(running, 3)).solver_steps == 1
+    assert manager.records[bid].exercise_groups_trained == 1
+    assert manager.records[bid].status == "training"
+    receipt = await trainer.recover_update(1)
+    manager.on_solver_update(**receipt)
+    assert manager.records[bid].exercise_groups_trained == 1
+    assert await trainer.recover_update(2) is None
 
 
 class LocalSandbox:
@@ -430,14 +521,16 @@ def test_replay_recovers_records_and_parent_state_from_each_state(tmp_path, targ
     if target != "pending":
         [assignment] = manager.take_pending(1)
         if target == "generation_failed":
-            manager.on_exercise_result(bid, None, False, sample=0, api_cost_usd=0.9)
+            manager.on_exercise_result(bid, None, False, sample=0, step=7, api_cost_usd=0.9)
         elif target != "generating":
             child = exercise(bridge, manager, assignment, tmp_path, "exercise")
-            manager.on_exercise_result(bid, child.task_id, True, sample=0, api_cost_usd=0.9)
+            manager.on_exercise_result(bid, child.task_id, True, sample=0, step=7, api_cost_usd=0.9)
             if target != "training":
                 child_state = bridge.pool.staircase[child.task_id]
                 update(bridge, child_state, [0.0, 1.0], primary=True, k=0)
-                manager.on_group(child.task_id)
+                bridge._record(child_state, phase="train", k=0, primary=True, rewards=[0.0, 1.0],
+                               effective_timeout=30)
+                manager.on_solver_update(0, 8, [child.task_id])
                 if target != "retesting":
                     passed = target == "unlocked"
                     update(bridge, state, [1.0, 0.2, 0.2, 0.2] if passed else [0.2] * 4,

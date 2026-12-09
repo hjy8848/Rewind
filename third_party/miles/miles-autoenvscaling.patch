@@ -440,3 +440,46 @@ index 855a06a..befc0b1 100644
      # TODO: temporary solution, will write image utils for miles later
      from qwen_vl_utils import process_vision_info as qwen_process_vision_info
  
+diff --git a/train.py b/train.py
+--- a/train.py
++++ b/train.py
+@@ -1,5 +1,6 @@
+ import asyncio
+ import logging
++import os
+
+ from sglang.srt.constants import GPU_MEMORY_TYPE_CUDA_GRAPH, GPU_MEMORY_TYPE_KV_CACHE, GPU_MEMORY_TYPE_WEIGHTS
+
+@@ -104,6 +105,11 @@ async def train(args):
+         if args.offload_rollout:
+             await rollout_manager.onload_kv.remote()
+
++        if (bridge_dir := os.environ.get("AES_BRIDGE_DIR")):
++            from autoenvscaling.training.miles.bridge import confirm_training_update
++
++            confirm_training_update(bridge_dir, rollout_id)
++
+         if should_run_periodic_action(rollout_id, args.eval_interval, num_rollout_per_epoch):
+             await rollout_manager.eval.remote(rollout_id)
+
+diff --git a/miles/ray/rollout/rollout_manager.py b/miles/ray/rollout/rollout_manager.py
+--- a/miles/ray/rollout/rollout_manager.py
++++ b/miles/ray/rollout/rollout_manager.py
+@@ -1,5 +1,6 @@
+ import asyncio
+ import logging
++import os
+ import time
+ from dataclasses import dataclass
+
+@@ -115,6 +116,10 @@ class RolloutManager:
+             self._try_ci_fault_injection()
+         data, metadata, metrics = await self._get_rollout_data(rollout_id=rollout_id)
++        if (bridge_dir := os.environ.get("AES_BRIDGE_DIR")):
++            from autoenvscaling.training.miles.bridge import stage_update_receipt
++
++            stage_update_receipt(bridge_dir, rollout_id, data)
+         save_debug_rollout_data(self.args, data, rollout_id=rollout_id, evaluation=False, metadata=metadata)
+         log_rollout_data(rollout_id, self.args, data, metrics, time.time() - start_time)
+         data = convert_samples_to_train_data(
+             self.args,

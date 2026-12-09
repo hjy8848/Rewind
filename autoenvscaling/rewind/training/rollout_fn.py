@@ -106,6 +106,8 @@ class RewindPool(Pool):
                                       require_variance=require_variance)
         outcome.kept.extend(sorted(task_id for task_id in bypass
                                    if self.entries[task_id].status == ACTIVE))
+        if self.bottleneck is not None:
+            self.bottleneck.check_training_waits(step)
         return outcome
 
 
@@ -185,16 +187,10 @@ class RolloutBridge:
 
     def _update_staircase(self, state, k, primary, progress, attempts):
         probe = not primary and state.pending_probe_k == k
-        # An exercise can schedule the retest while a primary rollout is in flight.
-        scheduled_retest = (state.pending_probe_k if primary and self.bottleneck is not None
-                            and self.bottleneck.is_retesting(state) else None)
         self.staircase.update_after_group(state, self.step(), k, primary, progress)
-        if scheduled_retest is not None:
-            state.pending_probe_k = scheduled_retest
-            state.rewind_cooldown = 0
         if self.bottleneck is not None and probe:
             self.bottleneck.observe_probe(state, k, attempts)
-            self.bottleneck.on_parent_probe(state, k, passed=state.k_star == k)
+            self.bottleneck.on_parent_probe(state, k, passed=state.k_star == k, step=self.policy_version())
 
     def _progress_rewards(self, task_id: str, k: int, rewards: list[float]) -> tuple[float, list[float]]:
         if self.mode != "rewind" or k == 0 or task_id not in self.tasks:
@@ -274,8 +270,6 @@ class RolloutBridge:
                 attempts = reused
             rewards = [trial.reward for trial in attempts if trial.reward is not None]
             baseline, prog_rewards = self._progress_rewards(entry.task_id, k, rewards)
-            if self.bottleneck is not None and prog_rewards:
-                self.bottleneck.on_group(entry.task_id)
             self._record(state, phase="train", k=k, primary=True, rewards=rewards,
                          effective_timeout=timeout, baseline=baseline,
                          progress_rewards=prog_rewards, reused_calibration=True,
@@ -296,8 +290,6 @@ class RolloutBridge:
                     and not self.staircase.cfg.ablation_random_k):
                 await self._ensure_next_startable(entry, task, state)
             self._update_staircase(state, k, primary, prog_rewards, attempts)
-            if self.bottleneck is not None:
-                self.bottleneck.on_group(entry.task_id)
         self._record(state, phase="train", k=k, primary=primary, rewards=rewards,
                      effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards,
                      calibration_version_delta=version_delta)

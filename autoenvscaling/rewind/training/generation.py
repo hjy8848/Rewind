@@ -417,7 +417,7 @@ class RewindGenerationPipeline(GenerationPipeline):
                 cost = sum(float(item.usage.get("cost_usd") or 0)
                            + item.usage.get("bottleneck_check_cost_usd", 0) for item in chain)
                 self.bottleneck.on_exercise_result(bottleneck_id, final.task_digest, admitted,
-                                                   sample=sample, api_cost_usd=cost)
+                                                   sample=sample, step=result.step, api_cost_usd=cost)
             self.exercise_chains.clear()
         return result
 

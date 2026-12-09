@@ -65,3 +65,11 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - The `Add bottleneck-driven generation to REWIND` commit builds on `368b910`. It generates targeted practice from stalled rewind probes, stages parent material, checks for copies, and schedules parent retests after practice groups. Bottleneck events and finished proposer episodes support resume.
 - Full pytest passed with 467 tests and 19 skips. Targeted dry-runs and fixtures passed all 10 checks. Ruff and `git diff --check` passed.
 - `bottleneck.enabled` defaults to false. `cmd/rewind/bottleneck.toml` enables it and requires a configured proposer model. A live Harbor smoke test is pending.
+
+---
+
+## 2026-12-09 — Codex, rewind-phase-2-3
+
+- `Count confirmed REWIND practice and bound bottleneck waits` builds on `90fa4f6`. The updated Miles patch confirms practice after batch trimming, actor training, and weight publication. A parent is released when no active exercise remains or a training or retest wait reaches its step limit.
+- Full pytest passed with 471 tests and 19 skips. The local Docker round-trip and a `dashscope/qwen3.5-35b-a3b` authoring smoke passed. The candidate's verifier rejected the empty state and the parent's segment, and accepted its own reference solution.
+- Apply the current Miles patch before enabling bottleneck mode on the worker. Run the live RL smoke once a training allocation is available.

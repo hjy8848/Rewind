@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import time
 
+from autoenvscaling.pool import ACTIVE
 from autoenvscaling.proposer.workspace import rollout_record, safe_name
 from autoenvscaling.rewind.runtime import append_jsonl, load_jsonl_rows
 from autoenvscaling.rewind.schemas import BottleneckRecord, StaircaseState
@@ -24,13 +25,14 @@ class BottleneckConfig:
     max_new_per_round: int = 8
     extra_capacity: int = 16
     retest_after_groups: int = 4
+    max_training_wait_steps: int = 16
     max_retests: int = 2
     max_depth: int = 1
     waiting_weight: float = 0.15
 
     def __post_init__(self):
         if min(self.min_probe_groups, self.exercises_per_bottleneck, self.max_new_per_round,
-               self.retest_after_groups, self.max_retests) < 1:
+               self.retest_after_groups, self.max_training_wait_steps, self.max_retests) < 1:
             raise ValueError("bottleneck group, episode, round and retest limits must be positive")
         if min(self.max_full_successes, self.extra_capacity) < 0:
             raise ValueError("bottleneck success and capacity limits must be nonnegative")
@@ -110,9 +112,6 @@ class BottleneckManager:
             self.records[state.bottleneck_id].status in {"pending", "generating", "training"}
         )
 
-    def is_retesting(self, state: StaircaseState) -> bool:
-        return state.bottleneck_id is not None and self.records[state.bottleneck_id].status == "retesting"
-
     def observe_probe(self, state: StaircaseState, k: int, attempts: list[SolverTrajectory]) -> None:
         if (not self.enabled or state.depth >= self.cfg.max_depth or state.bottleneck_id is not None
                 or state.task_id in self.pool.held_out
@@ -166,7 +165,7 @@ class BottleneckManager:
         return assignments
 
     def on_exercise_result(self, bottleneck_id: str, task_id: str | None, admitted: bool, *,
-                           sample: int, api_cost_usd: float = 0.0) -> None:
+                           sample: int, step: int, api_cost_usd: float = 0.0) -> None:
         record = self.records[bottleneck_id]
         completed = self.completed_samples.get(bottleneck_id, set())
         if sample in completed:
@@ -178,33 +177,59 @@ class BottleneckManager:
         if len(completed) + 1 == self.cfg.exercises_per_bottleneck:
             if record.exercise_task_ids:
                 record.status = "training"
+                record.phase_started_step = step
             else:
                 record.status = "generation_failed"
                 state = self.pool.staircase[record.task_id]
                 self._release_parent(state, record)
         self._write("exercise_result", record=record, state=state, sample=sample,
                     exercise_task_id=task_id, admitted=admitted)
+        if record.status == "training":
+            self.check_training_waits(step)
 
-    def on_group(self, task_id: str) -> None:
-        exercise = self.pool.staircase[task_id]
-        if exercise.parent_bottleneck_id is None:
-            return
-        record = self.records[exercise.parent_bottleneck_id]
-        if record.status != "training":
-            return
-        record.exercise_groups_trained += 1
-        parent = None
-        if record.exercise_groups_trained >= self.cfg.retest_after_groups:
-            record.status = "retesting"
-            parent = self.pool.staircase[record.task_id]
-            parent.pending_probe_k = record.k_b
-            parent.rewind_cooldown = 0
-            parent.sampling_weight = self.original_weights[record.bottleneck_id]
-        self._write("retest_scheduled" if parent is not None else "exercise_group",
-                    record=record, state=parent, exercise_task_id=task_id,
-                    exercise_state=exercise.model_dump())
+    def on_solver_update(self, update_index: int, step: int, group_ids: list[str]) -> None:
+        trained = set(group_ids)
+        for record in list(self.records.values()):
+            if (record.status != "training" or step <= record.phase_started_step
+                    or (record.last_training_update is not None and record.last_training_update >= update_index)):
+                continue
+            exercises = sorted(trained.intersection(record.exercise_task_ids))
+            if not exercises:
+                continue
+            record.last_training_update = update_index
+            record.exercise_groups_trained += len(exercises)
+            parent = None
+            if record.exercise_groups_trained >= self.cfg.retest_after_groups:
+                record.status = "retesting"
+                record.phase_started_step = step
+                parent = self.pool.staircase[record.task_id]
+                parent.pending_probe_k = record.k_b
+                parent.rewind_cooldown = 0
+                parent.sampling_weight = self.original_weights[record.bottleneck_id]
+            self._write("retest_scheduled" if parent is not None else "exercise_update",
+                        record=record, state=parent, update_index=update_index, step=step,
+                        exercise_task_ids=exercises)
+        self.check_training_waits(step)
 
-    def on_parent_probe(self, state: StaircaseState, k_used: int, passed: bool) -> None:
+    def check_training_waits(self, step: int) -> None:
+        for record in list(self.records.values()):
+            if record.status not in {"training", "retesting"}:
+                continue
+            reason = None
+            if record.status == "training" and not any(
+                self.pool.entries[task_id].status == ACTIVE for task_id in record.exercise_task_ids
+            ):
+                reason = "no_active_exercises"
+            elif step - record.phase_started_step >= self.cfg.max_training_wait_steps:
+                reason = "training_wait_exhausted" if record.status == "training" else "retest_wait_exhausted"
+            if reason is not None:
+                record.status = "unresolved"
+                record.unresolved_reason = reason
+                parent = self.pool.staircase[record.task_id]
+                self._release_parent(parent, record)
+                self._write("waiting_ended", record=record, state=parent, step=step, reason=reason)
+
+    def on_parent_probe(self, state: StaircaseState, k_used: int, passed: bool, *, step: int) -> None:
         if state.bottleneck_id is None:
             return
         record = self.records[state.bottleneck_id]
@@ -218,9 +243,11 @@ class BottleneckManager:
             record.retests += 1
             if record.retests >= self.cfg.max_retests:
                 record.status = "unresolved"
+                record.unresolved_reason = "max_retests_reached"
                 self._release_parent(state, record)
             else:
                 record.status = "training"
+                record.phase_started_step = step
                 record.exercise_groups_trained = 0
                 state.sampling_weight = self.cfg.waiting_weight
         self._write("retest_result", record=record, state=state)
@@ -228,6 +255,7 @@ class BottleneckManager:
     def _release_parent(self, state: StaircaseState, record: BottleneckRecord) -> None:
         state.sampling_weight = self.original_weights[record.bottleneck_id]
         state.bottleneck_id = None
+        state.pending_probe_k = None
 
 
 def _assignment(record: BottleneckRecord, parent_dir: str) -> Assignment:

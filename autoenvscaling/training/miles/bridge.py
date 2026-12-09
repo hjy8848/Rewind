@@ -50,6 +50,28 @@ def batch_path(control_dir: Path, rollout_id: int) -> Path:
     return Path(control_dir) / f"batch_{rollout_id:06d}.jsonl"
 
 
+def update_receipt_path(control_dir: Path, rollout_id: int) -> Path:
+    return Path(control_dir) / f"confirmed_update_{rollout_id:06d}.jsonl"
+
+
+def stage_update_receipt(control_dir: Path, rollout_id: int, samples: Sequence[Any]) -> None:
+    if not samples or (step := samples[0].metadata.get("solver_step")) is None:
+        return
+    group_ids = list(dict.fromkeys(
+        sample.label for sample in samples
+        if not sample.remove_sample and sample.metadata["advantage"] != 0
+    ))
+    write_jsonl_atomic(update_receipt_path(control_dir, rollout_id).with_suffix(".pending"),
+                       [{"update_index": rollout_id, "step": step, "group_ids": group_ids}])
+
+
+def confirm_training_update(control_dir: Path, rollout_id: int) -> None:
+    receipt = update_receipt_path(control_dir, rollout_id)
+    staged = receipt.with_suffix(".pending")
+    if staged.exists():
+        staged.replace(receipt)
+
+
 # ---- the Miles side (synchronous; runs inside Miles' rollout manager) --------------------------
 def write_ready(control_dir: Path, rollout_id: int, router_url: str) -> None:
     path = ready_path(control_dir, rollout_id)
@@ -95,7 +117,7 @@ class MilesBridgeTrainer:
 
     def __init__(self, control_dir: Path, *, model: str = "policy", public_base_url: str | None = None,
                  api_key_env: str = "AES_SOLVER_API_KEY", poll_s: float = 5.0,
-                 timeout_s: float | None = None):
+                 timeout_s: float | None = None, confirm_updates: bool = False):
         self.control_dir = Path(control_dir)
         self.control_dir.mkdir(parents=True, exist_ok=True)
         (self.control_dir / STOP_FILE).unlink(missing_ok=True)
@@ -104,6 +126,8 @@ class MilesBridgeTrainer:
         self.api_key_env = api_key_env
         self.poll_s = poll_s
         self.timeout_s = timeout_s
+        self.confirm_updates = confirm_updates
+        self.solver_step: int | None = None
         self._outstanding: StepHandle | None = None
 
     def _endpoint(self, router_url: str) -> SolverEndpoint:
@@ -133,8 +157,38 @@ class MilesBridgeTrainer:
             raise ValueError("refusing to send an empty batch; Miles cannot train on it")
         if any(row["role"] != role for row in rows):
             raise ValueError(f"batch mixes roles; expected only {role!r}")
+        if self.confirm_updates:
+            if role != "solver" or self.solver_step is None:
+                raise ValueError("confirmed updates require a numbered solver batch")
+            rows[0]["solver_step"] = self.solver_step
         write_jsonl_atomic(batch_path(self.control_dir, handle.update_index), rows)
         self._outstanding = None
+        if self.confirm_updates:
+            await self._wait_for_update(handle.update_index)
+
+    def confirmed_update(self, update_index: int) -> dict:
+        [receipt] = read_jsonl(update_receipt_path(self.control_dir, update_index))
+        return receipt
+
+    async def _wait_for_update(self, update_index: int) -> None:
+        deadline = time.monotonic() + (self.timeout_s if self.timeout_s is not None else 1800)
+        receipt = update_receipt_path(self.control_dir, update_index)
+        while not receipt.is_file():
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Miles did not confirm solver update {update_index} in {self.control_dir}")
+            await asyncio.sleep(self.poll_s)
+
+    async def recover_update(self, completed_step: int) -> dict | None:
+        latest = max(self.control_dir.glob("batch_*.jsonl"), default=None)
+        if latest is None:
+            return None
+        with latest.open(encoding="utf-8") as stream:
+            step = json.loads(next(stream)).get("solver_step")
+        if step is None or step < completed_step:
+            return None
+        update_index = int(latest.stem.removeprefix("batch_"))
+        await self._wait_for_update(update_index)
+        return self.confirmed_update(update_index)
 
     async def close(self) -> None:
         (self.control_dir / STOP_FILE).write_text(json.dumps({"time": time.time()}))

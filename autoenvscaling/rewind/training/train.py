@@ -6,7 +6,7 @@ import json
 import os
 import tomllib
 from collections import deque
-from dataclasses import replace
+from dataclasses import asdict, replace
 from math import ceil
 from pathlib import Path
 from random import Random
@@ -174,6 +174,11 @@ class BudgetedLoop(SelfPlayLoop):
 
     def log(self, event, **data):
         super().log(event, **data)
+        if event == "solver_update" and self.bottleneck is not None:
+            if isinstance(self.trainer, MilesBridgeTrainer):
+                self.bottleneck.on_solver_update(**self.trainer.confirmed_update(data["update_index"]))
+            else:
+                self.bottleneck.check_training_waits(data["step"])
         if event in {"solver_update", "solver_step_empty", "proposer_update"} and self.ledger.should_stop():
             self._stop_with_current_checkpoint()
 
@@ -185,6 +190,10 @@ class BudgetedLoop(SelfPlayLoop):
         if self.ledger.should_stop():
             self._stop_with_current_checkpoint()
             return SolverBatch()
+        if self.bottleneck is not None:
+            self.bottleneck.check_training_waits(step - 1)
+            if isinstance(self.trainer, MilesBridgeTrainer):
+                self.trainer.solver_step = step
         original_extras = self.config.oversample_envs
         if self.adaptive_oversampling and self.recent_batches:
             kept = sum(kept for kept, _ in self.recent_batches)
@@ -271,7 +280,7 @@ async def _verify_and_write_metadata(
     return meta
 
 
-def _build_trainer(args, config: dict):
+def _build_trainer(args, config: dict, *, confirm_updates=False):
     if config.get("sft_collect", {}).get("enabled"):
         if not args.sft_checkpoint or latest_checkpoint(args.sft_checkpoint) is None:
             raise ValueError("B2 RL requires --sft-checkpoint pointing to a completed Miles SFT run")
@@ -282,7 +291,8 @@ def _build_trainer(args, config: dict):
         return FixedEndpointTrainer(SolverEndpoint.from_env(), out_dir=args.out / "batches")
     if not args.bridge_dir:
         raise ValueError("live RL requires --bridge-dir for a configured Miles worker")
-    return MilesBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url)
+    return MilesBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url,
+                              confirm_updates=confirm_updates)
 
 
 async def _calibrate_initial_pool(
@@ -396,7 +406,8 @@ async def run(args, config):
     await _verify_and_write_metadata(
         args.out,
         condition=condition,
-        config=config if bottleneck_cfg.enabled else {k: v for k, v in config.items() if k != "bottleneck"},
+        config=({**config, "bottleneck": asdict(bottleneck_cfg)} if bottleneck_cfg.enabled else
+                {k: v for k, v in config.items() if k != "bottleneck"}),
         holdout_digest=holdout_digest,
         solver_prompt=chat.system_prompt,
         proposer_prompt=proposer,
@@ -420,7 +431,7 @@ async def run(args, config):
         print(f"B2 SFT rows: {count}")
         return int(count == 0)
 
-    trainer = _build_trainer(args, config)
+    trainer = _build_trainer(args, config, confirm_updates=bottleneck_cfg.enabled)
     state_path = args.out / "rollout_groups.jsonl"
     mode_config = FRONTIER if proposer_model else STATIC
     pool = RewindPool.load(args.out / "pool", capacity=config.get("pool_capacity", len(tasks)))
@@ -444,7 +455,6 @@ async def run(args, config):
     if ledger.should_stop():
         await trainer.close()
         return 0
-    endpoint = configure_solver((await trainer.acquire()).endpoint, neutral=neutral)
     staircase = StaircaseTaskPool(StaircaseConfig(**config.get("staircase", {})),
                                   is_waiting=bottleneck.is_waiting if bottleneck else None)
     bridge = RolloutBridge(pool, staircase,
@@ -462,6 +472,17 @@ async def run(args, config):
     if bottleneck is not None:
         bottleneck.restore_staircase(rollout_revisions)
     restore_generated(args.out / "generated_tasks.jsonl", bridge)
+    if bottleneck is not None and isinstance(trainer, MilesBridgeTrainer):
+        receipt = await trainer.recover_update(loop.state.solver_steps)
+        if receipt is not None:
+            bottleneck.on_solver_update(**receipt)
+            if receipt["step"] > loop.state.solver_steps:
+                loop.state.solver_steps = receipt["step"]
+                loop.state.save(loop.state_path)
+        if loop.state.solver_steps >= loop.config.total_solver_steps:
+            await trainer.close()
+            return 0
+    endpoint = configure_solver((await trainer.acquire()).endpoint, neutral=neutral)
     if proposer_model:
         loop.pipeline_factory = generation_factory(settings=settings, bridge=bridge, runner=runner,
                                                    out=args.out, neutral=neutral, base_turns=base_turns,
