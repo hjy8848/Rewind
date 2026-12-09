@@ -38,5 +38,17 @@ summary_tail_turns = 4
 [staircase]
 mastered_anchor_weight = 0.15
 
+[bottleneck]
+enabled = false
+min_probe_groups = 2
+max_full_successes = 1
+exercises_per_bottleneck = 3
+max_new_per_round = 8
+extra_capacity = 16
+retest_after_groups = 4
+max_retests = 2
+max_depth = 1
+waiting_weight = 0.15
+
 [budget]
 # Set gpu_hours_total to the same approved budget for each compared condition.

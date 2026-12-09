@@ -1,0 +1,260 @@
+"""Track targeted practice from a failed rewind probe through the parent retest."""
+
+from __future__ import annotations
+
+import os
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+from time import time
+
+from autoenvscaling.proposer.workspace import rollout_record, safe_name
+from autoenvscaling.rewind.runtime import append_jsonl, load_jsonl_rows
+from autoenvscaling.rewind.schemas import BottleneckRecord, StaircaseState
+from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
+from autoenvscaling.trajectories.schema import Assignment, SolverTrajectory
+
+
+@dataclass(frozen=True)
+class BottleneckConfig:
+    enabled: bool = False
+    min_probe_groups: int = 2
+    max_full_successes: int = 1
+    exercises_per_bottleneck: int = 3
+    max_new_per_round: int = 8
+    extra_capacity: int = 16
+    retest_after_groups: int = 4
+    max_retests: int = 2
+    max_depth: int = 1
+    waiting_weight: float = 0.15
+
+    def __post_init__(self):
+        if min(self.min_probe_groups, self.exercises_per_bottleneck, self.max_new_per_round,
+               self.retest_after_groups, self.max_retests) < 1:
+            raise ValueError("bottleneck group, episode, round and retest limits must be positive")
+        if min(self.max_full_successes, self.extra_capacity) < 0:
+            raise ValueError("bottleneck success and capacity limits must be nonnegative")
+        if not 0 <= self.max_depth <= 1 or not 0 <= self.waiting_weight <= 1:
+            raise ValueError("bottleneck max_depth and waiting_weight must be in [0, 1]")
+
+
+def discard_partial_line(path: Path) -> None:
+    """Remove a torn, uncommitted append before writing new events."""
+    if not path.exists() or path.stat().st_size == 0:
+        return
+    with path.open("rb+") as stream:
+        stream.seek(-1, os.SEEK_END)
+        if stream.read(1) != b"\n":
+            stream.seek(0)
+            stream.truncate(stream.read().rfind(b"\n") + 1)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+class BottleneckManager:
+    def __init__(self, config: BottleneckConfig, pool, *, mode: str, events_path: Path):
+        self.cfg, self.pool, self.mode = config, pool, mode
+        self.events_path = events_path
+        self.records: dict[str, BottleneckRecord] = {}
+        self.original_weights: dict[str, float] = {}
+        self.completed_samples: dict[str, set[int]] = {}
+        self.probe_rollouts: dict[tuple[str, int], deque] = {}
+        self.staircase_states: dict[str, tuple[int, dict]] = {}
+        self.event_number = 0
+        if self.enabled:
+            discard_partial_line(events_path)
+            for row in load_jsonl_rows(events_path):
+                self._apply_event(row)
+
+    @property
+    def enabled(self) -> bool:
+        return self.cfg.enabled and self.mode == "rewind"
+
+    def _apply_event(self, row: dict) -> None:
+        self.event_number = row["event_number"]
+        if "record" in row:
+            record = BottleneckRecord.model_validate(row["record"])
+            self.records[record.bottleneck_id] = record
+            if "original_weight" in row:
+                self.original_weights[record.bottleneck_id] = row["original_weight"]
+            if "sample" in row:
+                self.completed_samples.setdefault(record.bottleneck_id, set()).add(row["sample"])
+        for field in ("state", "exercise_state"):
+            if field in row:
+                state = row[field]
+                self.staircase_states[state["task_id"]] = self.event_number, state
+        if "rollouts" in row:
+            key = (row["state"]["task_id"], row["k"])
+            self.probe_rollouts.setdefault(key, deque(maxlen=self.cfg.min_probe_groups)).append(
+                row["rollouts"]
+            )
+
+    def _write(self, event, *, record=None, state=None, **data) -> None:
+        row = {"event": event, "event_number": self.event_number + 1, "time": time(), **data}
+        if record is not None:
+            row["bottleneck_id"] = record.bottleneck_id
+            row["status"] = record.status
+            row["record"] = record.model_dump()
+        if state is not None:
+            row["state"] = state.model_dump()
+        append_jsonl(self.events_path, row, fsync=True)
+        self._apply_event(row)
+
+    def restore_staircase(self, rollout_revisions: dict[str, int]) -> None:
+        for task_id, (event_number, state) in self.staircase_states.items():
+            if event_number > rollout_revisions.get(task_id, 0):
+                self.pool.staircase[task_id] = StaircaseState.model_validate(state)
+
+    def is_waiting(self, state: StaircaseState) -> bool:
+        return self.enabled and state.bottleneck_id is not None and (
+            self.records[state.bottleneck_id].status in {"pending", "generating", "training"}
+        )
+
+    def is_retesting(self, state: StaircaseState) -> bool:
+        return state.bottleneck_id is not None and self.records[state.bottleneck_id].status == "retesting"
+
+    def observe_probe(self, state: StaircaseState, k: int, attempts: list[SolverTrajectory]) -> None:
+        if (not self.enabled or state.depth >= self.cfg.max_depth or state.bottleneck_id is not None
+                or state.task_id in self.pool.held_out
+                or self.pool.task(self.pool.entries[state.task_id]).task_id in self.pool.held_out):
+            return
+        # After a successful probe the staircase has already moved to k.
+        if not 0 <= k < state.k_star or k != StaircaseTaskPool.prev_startable(state, state.k_star):
+            return
+        bottleneck_id = f"bn-{state.task_id}-{k}"
+        if bottleneck_id in self.records:
+            return
+        stat = state.probe_stats[k]
+        if stat.full_successes > self.cfg.max_full_successes:
+            return
+        rollouts = [rollout_record(attempt) for attempt in attempts if attempt.reward is not None]
+        primary = next((
+            group for group in reversed(state.history)
+            if group["k_used"] == state.k_star and group["is_primary_k"] and group["mean"] >= 0.75
+        ), None)
+        if (stat.groups < self.cfg.min_probe_groups or primary is None
+                or "full_success_rate" not in primary):
+            self._write("probe_observed", state=state, k=k, rollouts=rollouts)
+            return
+        record = BottleneckRecord(
+            bottleneck_id=bottleneck_id, task_id=state.task_id, k_b=k, k_star=state.k_star,
+            segment_steps=list(range(k + 1, state.k_star + 1)),
+            triggered_step=state.history[-1]["global_step"], probe_groups=stat.groups,
+            probe_rollouts=stat.rollouts, probe_full_successes=stat.full_successes,
+            k_star_full_success_rate=primary["full_success_rate"],
+        )
+        original_weight = state.sampling_weight
+        state.bottleneck_id = bottleneck_id
+        state.sampling_weight = self.cfg.waiting_weight
+        state.pending_probe_k = None
+        self._write("triggered", record=record, state=state, original_weight=original_weight,
+                    k=k, rollouts=rollouts)
+
+    def take_pending(self, n: int) -> list[Assignment]:
+        if not self.enabled:
+            return []
+        # In-flight assignments keep their identities and saved episode results on resume.
+        generating = [r for r in self.records.values() if r.status == "generating"]
+        pending = [r for r in self.records.values() if r.status == "pending"]
+        assignments = []
+        for record in (generating + pending)[:n]:
+            if record.status == "pending":
+                record.status = "generating"
+                self._write("generation_started", record=record)
+            task = self.pool.task(self.pool.entries[record.task_id])
+            assignments.append(_assignment(record, safe_name(task.task_id)))
+        return assignments
+
+    def on_exercise_result(self, bottleneck_id: str, task_id: str | None, admitted: bool, *,
+                           sample: int, api_cost_usd: float = 0.0) -> None:
+        record = self.records[bottleneck_id]
+        completed = self.completed_samples.get(bottleneck_id, set())
+        if sample in completed:
+            return
+        record.api_cost_usd += api_cost_usd
+        if admitted and task_id is not None and task_id not in record.exercise_task_ids:
+            record.exercise_task_ids.append(task_id)
+        state = None
+        if len(completed) + 1 == self.cfg.exercises_per_bottleneck:
+            if record.exercise_task_ids:
+                record.status = "training"
+            else:
+                record.status = "generation_failed"
+                state = self.pool.staircase[record.task_id]
+                self._release_parent(state, record)
+        self._write("exercise_result", record=record, state=state, sample=sample,
+                    exercise_task_id=task_id, admitted=admitted)
+
+    def on_group(self, task_id: str) -> None:
+        exercise = self.pool.staircase[task_id]
+        if exercise.parent_bottleneck_id is None:
+            return
+        record = self.records[exercise.parent_bottleneck_id]
+        if record.status != "training":
+            return
+        record.exercise_groups_trained += 1
+        parent = None
+        if record.exercise_groups_trained >= self.cfg.retest_after_groups:
+            record.status = "retesting"
+            parent = self.pool.staircase[record.task_id]
+            parent.pending_probe_k = record.k_b
+            parent.rewind_cooldown = 0
+            parent.sampling_weight = self.original_weights[record.bottleneck_id]
+        self._write("retest_scheduled" if parent is not None else "exercise_group",
+                    record=record, state=parent, exercise_task_id=task_id,
+                    exercise_state=exercise.model_dump())
+
+    def on_parent_probe(self, state: StaircaseState, k_used: int, passed: bool) -> None:
+        if state.bottleneck_id is None:
+            return
+        record = self.records[state.bottleneck_id]
+        if record.status != "retesting" or k_used != record.k_b:
+            return
+        record.retest_results.append({**state.history[-1], "passed": passed})
+        if passed:
+            record.status = "unlocked"
+            self._release_parent(state, record)
+        else:
+            record.retests += 1
+            if record.retests >= self.cfg.max_retests:
+                record.status = "unresolved"
+                self._release_parent(state, record)
+            else:
+                record.status = "training"
+                record.exercise_groups_trained = 0
+                state.sampling_weight = self.cfg.waiting_weight
+        self._write("retest_result", record=record, state=state)
+
+    def _release_parent(self, state: StaircaseState, record: BottleneckRecord) -> None:
+        state.sampling_weight = self.original_weights[record.bottleneck_id]
+        state.bottleneck_id = None
+
+
+def _assignment(record: BottleneckRecord, parent_dir: str) -> Assignment:
+    k_b, k_star = record.k_b, record.k_star
+    succ, n = record.probe_full_successes, record.probe_rollouts
+    p_star = record.k_star_full_success_rate
+    return Assignment(
+        assignment_id=record.bottleneck_id, parent_task_id=record.task_id,
+        solver_pass_rate=succ / n, direction="bottleneck",
+        extra={
+            "bottleneck_id": record.bottleneck_id, "k_b": k_b, "k_star": k_star,
+            "segment_steps": record.segment_steps, "k_b_full_successes": succ,
+            "k_b_rollouts": n, "k_star_full_success_rate": p_star,
+            "rendered_markdown": f"""# Assignment {record.bottleneck_id}: targeted practice
+
+- Parent environment: `{parent_dir}` (`past_environments/{safe_name(record.task_id)}/`).
+- After oracle step {k_star}, the solver's full-success rate is {p_star:.2f}.
+- After oracle step {k_b}, it scores full success only {succ} times in {n} attempts.
+- Practice oracle steps {k_b + 1}–{k_star} in `assignment/bottleneck/segment.sh`.
+  Reproduce the preceding state in the parent environment with
+  `assignment/bottleneck/prefix.sh`. Read the solver attempts in `assignment/bottleneck/rollouts/`.
+
+Build ONE environment that practices the skill these steps require.
+- Copy the parent's `environment/` and run `prefix.sh` at build time from the parent's
+  working directory. Change the files, names, data, or fault so `segment.sh` cannot solve it.
+- Focus on these steps or on the same skill in a different instance. Omit the rest of the parent task.
+- Include an instruction, tests, and `solution/solve.sh` with `# STEP N:` markers.
+""",
+        },
+    )

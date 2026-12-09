@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shlex
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import time
 
 from autoenvscaling.pipeline import (
@@ -19,7 +22,7 @@ from autoenvscaling.pipeline import (
     should_revise,
 )
 from autoenvscaling.proposer import workspace as ws
-from autoenvscaling.proposer.episode import EpisodeRunner
+from autoenvscaling.proposer.episode import EpisodeRunner, seal_script
 from autoenvscaling.results import (
     CONTAMINATION,
     RUBRIC,
@@ -27,9 +30,12 @@ from autoenvscaling.results import (
     CheckResult,
     ValidationReport,
 )
-from autoenvscaling.rewind.calibration.calibrator import calibrate
+from autoenvscaling.rewards import PROPOSER_ADMITTED
+from autoenvscaling.rewind.agents.prefix_pi import encode_script
+from autoenvscaling.rewind.calibration.calibrator import AccountedRunner, calibrate
 from autoenvscaling.rewind.oracle.step_parser import parse_steps
 from autoenvscaling.rewind.oracle.validator import split_records_path, validate_task
+from autoenvscaling.rewind.runner import split_scripts
 from autoenvscaling.rewind.runtime import (
     append_jsonl,
     load_jsonl_rows,
@@ -55,8 +61,10 @@ from autoenvscaling.rewind.training.solver_tool_guard import (
     record_solver_tool_budget,
 )
 from autoenvscaling.sandbox.docker_backend import DockerBackend
+from autoenvscaling.trajectories.export import write_jsonl_atomic
 from autoenvscaling.trajectories.schema import ProposerTrajectory
 from autoenvscaling.validation.admission import validate
+from autoenvscaling.validation.harbor_runner import AgentSpec
 
 _SOLVER_TOOL_ENV = (
     "AES_SOLVER_BASE_URL",
@@ -159,6 +167,22 @@ def _compact_turn(turn: Mapping[str, object], max_chars: int) -> dict[str, objec
     return compact
 
 
+def _rollout_summary(record, tail_turns, max_chars, max_verifier_chars=2000):
+    turns = record.get("turns") or []
+    verifier = str(record.get("verifier_output") or "")
+    if len(verifier) > max_verifier_chars:
+        verifier = "... [truncated]\n" + verifier[-max_verifier_chars:]
+    return {
+        **{key: record.get(key) for key in (
+            "task_id", "trajectory_id", "model", "outcome", "reward", "tests_passed", "tests_total",
+        )},
+        "verifier_output": verifier,
+        "total_turns": len(turns),
+        "summarized": True,
+        "last_turns": [_compact_turn(turn, max_chars) for turn in turns[-tail_turns:]],
+    }
+
+
 def summarize_workspace_rollouts(
     workspace_dir: Path,
     *,
@@ -178,28 +202,46 @@ def summarize_workspace_rollouts(
                 record = json.loads(file_path.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
                 continue
-            turns = record.get("turns") or []
-            verifier = str(record.get("verifier_output") or "")
-            if len(verifier) > max_verifier_chars:
-                verifier = "... [truncated]\n" + verifier[-max_verifier_chars:]
-            summary = {
-                "task_id": record.get("task_id"),
-                "trajectory_id": record.get("trajectory_id"),
-                "model": record.get("model"),
-                "outcome": record.get("outcome"),
-                "reward": record.get("reward"),
-                "tests_passed": record.get("tests_passed"),
-                "tests_total": record.get("tests_total"),
-                "verifier_output": verifier,
-                "total_turns": len(turns),
-                "summarized": True,
-                "last_turns": [_compact_turn(t, max_chars) for t in turns[-tail_turns:]],
-            }
+            summary = _rollout_summary(record, tail_turns, max_chars, max_verifier_chars)
             file_path.write_text(
                 json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
             )
             count += 1
     return count
+
+
+def _segment_script(parent, assignment):
+    k_b, k_star = assignment.extra["k_b"], assignment.extra["k_star"]
+    return encode_script(parent.preamble, "".join(step.script for step in parent.steps[k_b:k_star]))
+
+
+async def _check_not_copy(task, parent, assignment, runner, ledger):
+    spec = AgentSpec(
+        name="rewind-oracle-split",
+        import_path="autoenvscaling.rewind.agents.oracle_split:OracleSplitAgent",
+        kwargs={"mode": "prefix", "k": assignment.extra["k_b"] + 1,
+                "prefix_b64": _segment_script(parent, assignment),
+                "strict_anti_cheat_check": True, "allow_prefix_failure": True},
+        timeout_sec=130,
+    )
+    counted = AccountedRunner(runner, ledger, phase="validate")
+    result = await counted.run(task.path, spec, label="rewind-bottleneck-not-copy")
+    name = "rewind_bottleneck_not_copy"
+    outcome = result.outcomes[0] if result.outcomes else None
+    if outcome is None or not outcome.scored or outcome.trial_dir is None or outcome.exception_type:
+        return CheckResult(name, False, "Parent segment trial could not be scored", {
+            "infra_error": True, "trial": outcome.to_dict() if outcome else None,
+        })
+    diagnostics = outcome.trial_dir / "rewind"
+    if not any((diagnostics / marker).is_file() for marker in (
+        "rewind-prefix-ok", "rewind-prefix-failed-cleanly",
+    )):
+        return CheckResult(name, False, "The parent segment failed the trial integrity checks",
+                           {"trial": outcome.to_dict()})
+    passed = outcome.reward < 1.0
+    return CheckResult(name, passed, "Parent segment leaves work to do" if passed else
+                       "Running the parent segment alone solves this task. Change the instance.",
+                       {"reward": outcome.reward, "trial": outcome.to_dict()})
 
 
 class NetworkedDockerBackend(DockerBackend):
@@ -223,11 +265,13 @@ class SharedEpisodeRunner(EpisodeRunner):
         rewind_admission: bool = False,
         solver_endpoint=None,
         enable_docker_task_service: bool | None = None,
+        bottleneck_materials=None,
         **kwargs,
     ):
         self.proposer_cfg = proposer_cfg or ProposerStreamlineConfig()
         self.rewind_admission = rewind_admission
         self.solver_endpoint = solver_endpoint
+        self.bottleneck_materials = bottleneck_materials
         self._docker_task_service_url: str | None = None
         host_env = filtered_proposer_env(kwargs.get("host_env"), self.proposer_cfg)
         kwargs["host_env"] = host_env
@@ -281,8 +325,10 @@ class SharedEpisodeRunner(EpisodeRunner):
                     self._docker_task_service_url = None
         return await super().run(assignment, **kwargs)
 
-    async def _stage(self, sandbox, *args, **kwargs):
-        await super()._stage(sandbox, *args, **kwargs)
+    async def _stage(self, sandbox, assignment, workspace_dir, feedback, previous_task_dir=None):
+        await super()._stage(sandbox, assignment, workspace_dir, feedback, previous_task_dir)
+        if assignment.direction == "bottleneck":
+            await self._stage_bottleneck(sandbox, assignment)
         if not self.proposer_cfg.disable_solver_tool:
             # Use the current guard even when the proposer image predates REWIND.
             executable = self.layout.ws(ws.TOOLS, "solver_model")
@@ -290,6 +336,33 @@ class SharedEpisodeRunner(EpisodeRunner):
             await sandbox.write_file(executable, source.encode())
             await sandbox.write_file(self.tool_env()[ENV_LOG_PATH], b"")
             await self._control(sandbox, f"chmod a+x {shlex.quote(executable)}", "guard solver_model")
+
+    async def _stage_bottleneck(self, sandbox, assignment):
+        parent, groups = self.bottleneck_materials(assignment)
+        stats = {key: value for key, value in assignment.extra.items() if key != "rendered_markdown"}
+        k_b, k_star = stats["k_b"], stats["k_star"]
+        stats.update(e_k_b=parent.baseline_score(k_b), e_k_star=parent.baseline_score(k_star))
+        prefix = split_scripts(parent, k_b)[0] if k_b else encode_script(parent.preamble, "")
+        fixed = self.layout.ws(ws.ASSIGNMENT)
+        root = self.layout.ws(ws.ASSIGNMENT, "bottleneck")
+        with TemporaryDirectory() as directory:
+            materials = Path(directory)
+            rollouts = materials / "rollouts"
+            rollouts.mkdir()
+            for name, encoded in (("prefix.sh", prefix), ("segment.sh", _segment_script(parent, assignment))):
+                script = materials / name
+                script.write_bytes(b"#!/usr/bin/env bash\n" + base64.b64decode(encoded))
+                script.chmod(0o755)
+            (materials / "stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+            for group_index, group in enumerate(groups):
+                for attempt_index, attempt in enumerate(group):
+                    summary = _rollout_summary(attempt, self.proposer_cfg.summary_tail_turns,
+                                               self.proposer_cfg.summary_max_chars)
+                    path = rollouts / f"g{group_index:02d}-r{attempt_index:02d}.json"
+                    path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+            await self._control(sandbox, f"chmod u+w {shlex.quote(fixed)}", "unseal assignment directory")
+            await sandbox.upload_dir(materials, root)
+        await self._control(sandbox, seal_script(self.layout), "seal bottleneck materials")
 
     def prompt_options(self):
         return {"rewind_admission": self.rewind_admission}
@@ -307,21 +380,65 @@ class SharedEpisodeRunner(EpisodeRunner):
 class RewindGenerationPipeline(GenerationPipeline):
     """GenerationPipeline subclass that honors ``persist_state=False`` without touching upstream."""
 
-    def __init__(self, *args, persist_state: bool = False, record_generated=None, **kwargs):
+    def __init__(self, *args, persist_state: bool = False, record_generated=None,
+                 task_assignments=None, bottleneck=None, restore_exercises=None, **kwargs):
         self.persist_state = persist_state
         self.record_generated = record_generated
+        self.task_assignments = {} if task_assignments is None else task_assignments
+        self.bottleneck, self.restore_exercises = bottleneck, restore_exercises
+        self.exercise_chains = {}
         super().__init__(*args, **kwargs)
 
     async def score(self, traj):
         validation = None
+        path = Path(traj.task_dir) if traj.task_dir else None
+        tracked = path is not None and self.bottleneck is not None
+        if tracked:
+            self.task_assignments[path] = traj.assignment
         try:
             validation, calibration = await super().score(traj)
             return validation, calibration
         finally:
-            if self.record_generated is not None and traj.task_dir:
+            if tracked:
+                self.task_assignments.pop(path)
+            if self.record_generated is not None and path is not None:
                 self.record_generated(traj, validation)
 
+    async def run_round(self, assignments, **kwargs):
+        result = await super().run_round(assignments, **kwargs)
+        if self.exercise_chains:
+            # Upstream admission and pool.save() have committed the chosen digest owners.
+            self.restore_exercises()
+            for (bottleneck_id, sample), chain in sorted(self.exercise_chains.items()):
+                final = chain[-1]
+                entry = self.pool.entries.get(final.task_digest)
+                admitted = (final.reward == PROPOSER_ADMITTED and entry is not None
+                            and entry.trajectory_id == final.trajectory_id)
+                cost = sum(float(item.usage.get("cost_usd") or 0)
+                           + item.usage.get("bottleneck_check_cost_usd", 0) for item in chain)
+                self.bottleneck.on_exercise_result(bottleneck_id, final.task_digest, admitted,
+                                                   sample=sample, api_cost_usd=cost)
+            self.exercise_chains.clear()
+        return result
+
     async def run_chain(self, assignment, *, sample, round_dir, workspace_dir, sink):
+        kwargs = {"sample": sample, "round_dir": round_dir, "workspace_dir": workspace_dir, "sink": sink}
+        if assignment.direction != "bottleneck":
+            return await self._run_fresh_chain(assignment, **kwargs)
+
+        bottleneck_id = assignment.extra["bottleneck_id"]
+        checkpoint = self.out_dir / "bottleneck-episodes" / bottleneck_id / f"s{sample:03d}.jsonl"
+        if checkpoint.exists():
+            chain = [ProposerTrajectory.from_dict(row) for row in load_jsonl_rows(checkpoint)]
+            for trajectory in chain:
+                sink(trajectory)
+        else:
+            chain = await self._run_fresh_chain(assignment, **kwargs)
+            write_jsonl_atomic(checkpoint, (json.loads(item.to_json()) for item in chain))
+        self.exercise_chains[bottleneck_id, sample] = chain
+        return chain
+
+    async def _run_fresh_chain(self, assignment, *, sample, round_dir, workspace_dir, sink):
         if self.persist_state:
             return await super().run_chain(
                 assignment, sample=sample, round_dir=round_dir,
@@ -385,6 +502,7 @@ def generation_factory(
     held_out,
     concurrency,
     proposer_cfg: ProposerStreamlineConfig | None = None,
+    bottleneck=None,
 ):
     cfg = proposer_cfg or ProposerStreamlineConfig()
 
@@ -393,11 +511,21 @@ def generation_factory(
         reviewer = reviewer_spec(settings, proposer)
         staged = {}
         calibration_results = {}
+        task_assignments = {}
+        captured_exercises = {}
+        exercise_groups = {}
+        generated_path = out / "generated_tasks.jsonl"
+
+        def materials(assignment):
+            return bridge.tasks[assignment.parent_task_id], bottleneck.probe_rollouts[
+                assignment.parent_task_id, assignment.extra["k_b"]
+            ]
 
         def record_generated(traj, validation):
             path = Path(traj.task_dir)
             _, parsed = staged.pop(path, (None, None))
             result = calibration_results.pop(path, None)
+            bottleneck_id = traj.assignment.extra.get("bottleneck_id")
             source = path / "solution" / "solve.sh"
             oracle_steps = parsed.n_steps if parsed is not None else None
             if oracle_steps is None and source.is_file():
@@ -412,10 +540,20 @@ def generation_factory(
                                 for c in validation.checks) if validation else 0,
                 "calibrate": result.api_cost_usd if result else 0,
             }
+            if bottleneck_id is not None:
+                traj.usage["bottleneck_check_cost_usd"] = costs["validate"] + costs["calibrate"]
+                if result is not None and result.admitted:
+                    exercise_groups[traj.trajectory_id] = captured_exercises.pop(path)
+                    append_jsonl(generated_path, {
+                        "entry_id": traj.task_digest, "task": parsed.model_dump(),
+                        "calibration": result.model_dump(), "trajectory_id": traj.trajectory_id,
+                        "depth": 1, "parent_bottleneck_id": bottleneck_id,
+                    }, fsync=True)
             append_jsonl(out / "generated_task_audit.jsonl", {
                 "trajectory_id": traj.trajectory_id, "task_id": path.name,
                 "task_digest": traj.task_digest, "task_dir": str(path),
                 "condition": bridge.condition,
+                "bottleneck_id": bottleneck_id,
                 "validation_passed": validation.passed if validation else None,
                 "admitted": result.admitted if result else None,
                 "would_b1_admit": result.would_b1_admit if result else None,
@@ -434,6 +572,7 @@ def generation_factory(
                 trajectory = await SharedEpisodeRunner(
                     kwargs.pop("settings"), proposer_cfg=cfg, rewind_admission=bridge.mode == "rewind",
                     solver_endpoint=endpoint, host_env=host_env,
+                    bottleneck_materials=materials,
                 ).run(assignment, **kwargs)
             usage = trajectory.usage
             if trajectory.turns:
@@ -460,6 +599,14 @@ def generation_factory(
             built = build_workspace(
                 workspace_dir, pool, assignments, include_solver_rollouts, effective_state_dir,
             )
+            for assignment in assignments:
+                if assignment.direction == "bottleneck":
+                    key = assignment.parent_task_id
+                    parent = pool.task(pool.entries[key])
+                    # Include the full build context, even files omitted from the regular examples.
+                    destination = built / ws.PAST_ENVIRONMENTS / ws.safe_name(key) / "environment"
+                    shutil.copytree(parent.path / "environment", destination,
+                                    dirs_exist_ok=True, symlinks=True)
             if cfg.summarize_rollouts and include_solver_rollouts:
                 summarize_workspace_rollouts(
                     built,
@@ -491,6 +638,20 @@ def generation_factory(
             with bridge.ledger.measure("validate"):
                 report = await validate(task, settings, checks=(CONTAMINATION, RUBRIC),
                                         reviewer=reviewer)
+            assignment = task_assignments.get(original.path)
+            if assignment is not None and assignment.direction == "bottleneck":
+                cost = sum(float(check.data.get("cost_usd") or 0) for check in report.checks)
+                if cost:
+                    bridge.ledger.record(BudgetEvent(timestamp=time(), exp_name=bridge.ledger.exp_name,
+                                                     phase="validate", api_cost_usd=cost))
+                if report.passed:
+                    if key == assignment.parent_task_id:
+                        report.checks.append(CheckResult("rewind_bottleneck_not_copy", False,
+                                                         "The submitted task is identical to its parent"))
+                    else:
+                        report.checks.append(await _check_not_copy(
+                            task, bridge.tasks[assignment.parent_task_id], assignment, runner, bridge.ledger,
+                        ))
             staged[original.path] = task, parsed
             return report
 
@@ -509,12 +670,14 @@ def generation_factory(
             )
             calibration_results[original.path] = result
             if result.admitted:
-                bridge.add_task(key, parsed, result, execution_path=task.path, initial_group=captured)
-                append_jsonl(
-                    out / "generated_tasks.jsonl",
-                    {"entry_id": key, "task": parsed.model_dump(), "calibration": result.model_dump()},
-                    fsync=True,
-                )
+                assignment = task_assignments.get(original.path)
+                if assignment is not None and assignment.direction == "bottleneck":
+                    captured_exercises[original.path] = captured
+                else:
+                    bridge.add_task(key, parsed, result, execution_path=task.path, initial_group=captured)
+                    append_jsonl(generated_path, {
+                        "entry_id": key, "task": parsed.model_dump(), "calibration": result.model_dump(),
+                    }, fsync=True)
             ratings = next((probe.rewards for probe in result.probes if probe.k == result.k_star),
                            result.probes[0].rewards)
             if bridge.mode == "rewind" and result.admitted and result.k_star:
@@ -532,17 +695,32 @@ def generation_factory(
             pool=bridge.pool, episode_fn=episode, validate_fn=shared_validation,
             calibrate_fn=admission, workspace_fn=workspace_builder,
             persist_state=cfg.persist_state, record_generated=record_generated,
+            task_assignments=task_assignments, bottleneck=bottleneck,
+            restore_exercises=lambda: restore_generated(generated_path, bridge, exercises_only=True,
+                                                        initial_groups=exercise_groups),
             max_concurrent_chains=concurrency,
         )
 
     return factory
 
 
-def restore_generated(path: Path, bridge):
+def restore_generated(path: Path, bridge, *, exercises_only=False, initial_groups=None):
     from autoenvscaling.rewind.schemas import CalibrationResult, ParsedTask
 
     for row in load_jsonl_rows(path, allow_truncated_tail=True):
+        parent = row.get("parent_bottleneck_id")
+        if exercises_only and parent is None:
+            continue
+        initial_group = None
+        if parent is not None:
+            entry = bridge.pool.entries.get(row["entry_id"])
+            if (entry is None or entry.trajectory_id != row["trajectory_id"]
+                    or entry.task_id in bridge.tasks):
+                continue
+            if initial_groups is not None:
+                initial_group = initial_groups.get(entry.trajectory_id)
         parsed = ParsedTask.model_validate(row["task"])
         bridge.add_task(row["entry_id"], parsed,
                         CalibrationResult.model_validate(row["calibration"]),
-                        execution_path=Path(parsed.task_dir))
+                        execution_path=Path(parsed.task_dir), initial_group=initial_group,
+                        depth=row.get("depth", 0), parent_bottleneck_id=parent)

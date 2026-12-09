@@ -12,7 +12,7 @@ from autoenvscaling.rewind.oracle.validator import (
     validate_split_k,
 )
 from autoenvscaling.rewind.runner import RewindRunner, split_scripts
-from autoenvscaling.rewind.runtime import append_jsonl
+from autoenvscaling.rewind.runtime import append_jsonl, load_jsonl_rows
 from autoenvscaling.rewind.schemas import (
     CalibrationResult,
     ParsedTask,
@@ -34,11 +34,28 @@ class RewindPool(Pool):
         self.weighted = True
         self.execution_paths: dict[str, Path] = {}
         self.held_out: set[str] = set()
+        self.bottleneck = None
 
     def admit(self, task, *args, **kwargs):
         if task.task_id in self.held_out:
             raise ValueError(f"held-out task {task.task_id} cannot enter the training pool")
-        return super().admit(task, *args, **kwargs)
+        trajectory = kwargs.get("trajectory")
+        manager = self.bottleneck
+        if (manager is None or trajectory is None
+                or trajectory.assignment.direction != "bottleneck"):
+            return super().admit(task, *args, **kwargs)
+        active = self.active()
+        exercises = sum(entry.assignment_id in manager.records for entry in active)
+        if exercises >= manager.cfg.extra_capacity or self.open_slots:
+            return super().admit(task, *args, **kwargs)
+        # Give this exercise one slot for the upstream admission; ordinary admissions
+        # and reserve promotions still use the original capacity.
+        capacity = self.capacity
+        self.capacity = len(active) + 1
+        try:
+            return super().admit(task, *args, **kwargs)
+        finally:
+            self.capacity = capacity
 
     def active(self):
         entries = super().active()
@@ -95,7 +112,8 @@ class RewindPool(Pool):
 class RolloutBridge:
     def __init__(self, pool: RewindPool, staircase: StaircaseTaskPool, *, mode, settings,
                  runner, ledger, rng, step, journal: Path, base_max_turns: int, binary=False,
-                 neutral=False, condition=None, split_validator=None, policy_version=None):
+                 neutral=False, condition=None, split_validator=None, policy_version=None,
+                 bottleneck=None):
         self.pool, self.staircase, self.mode = pool, staircase, mode
         self.pool.weighted = mode != "filter_only"
         self.settings, self.runner, self.ledger = settings, runner, ledger
@@ -105,14 +123,19 @@ class RolloutBridge:
         self.neutral = neutral
         self.condition = condition or mode
         self.split_validator = split_validator
+        self.bottleneck = bottleneck if bottleneck is not None and bottleneck.enabled else None
         self.tasks: dict[str, ParsedTask] = {}
         self.cached_first_groups: dict[str, tuple[int, list[SolverTrajectory]]] = {}
 
     def add_task(self, entry_id: str, parsed: ParsedTask, result: CalibrationResult, *,
                  execution_path: Path | None = None,
-                 initial_group: list[SolverTrajectory] | None = None):
+                 initial_group: list[SolverTrajectory] | None = None,
+                 depth: int = 0, parent_bottleneck_id: str | None = None):
         if not result.admitted:
             return
+        if self.bottleneck is not None:
+            task = HarborTask(execution_path or Path(parsed.task_dir))
+            self._restore_splits(task, parsed)
         starts = (list(range(max(1, parsed.n_steps))) if self.mode == "text_hint"
                   else list(parsed.startable_k) if self.mode == "rewind" else [0])
         self.tasks[entry_id] = parsed
@@ -121,9 +144,26 @@ class RolloutBridge:
         state = self.pool.staircase.setdefault(entry_id, StaircaseState(
             task_id=entry_id, n_steps=parsed.n_steps, startable_k=starts,
             k_star=result.k_star, initial_k_star=result.k_star,
+            depth=depth, parent_bottleneck_id=parent_bottleneck_id,
         ))
         if initial_group and not state.history and result.policy_version is not None:
             self.cached_first_groups[entry_id] = result.policy_version, list(initial_group)
+
+    def _restore_splits(self, task: HarborTask, parsed: ParsedTask) -> None:
+        records = {row["check"]: row["value"] for row in load_jsonl_rows(
+            split_records_path(task, self.settings), allow_truncated_tail=True,
+        )}
+        for k in range(1, parsed.n_steps):
+            if k in parsed.checked_k:
+                continue
+            prefix = records.get(f"isolated-prefix-{k}")
+            if prefix is None:
+                continue
+            baseline = prefix["baseline"]
+            suffix = records.get(f"isolated-suffix-{k}")
+            if suffix is not None or baseline is None or baseline >= self.settings.validation.empty_max_reward:
+                record_split_result(parsed, k, passed=suffix is not None and suffix["passed"],
+                                    baseline=baseline)
 
     def _record(self, state, *, phase, k, primary, rewards, effective_timeout,
                 baseline=0.0, progress_rewards=None, reused_calibration=False,
@@ -138,7 +178,23 @@ class RolloutBridge:
                "policy_version": self.policy_version(),
                "calibration_version_delta": calibration_version_delta,
                "state": state.model_dump()}
-        append_jsonl(self.journal, row)
+        row.update(bottleneck_id=state.bottleneck_id, depth=state.depth)
+        if self.bottleneck is not None:
+            row["bottleneck_event_number"] = self.bottleneck.event_number
+        append_jsonl(self.journal, row, fsync=self.bottleneck is not None)
+
+    def _update_staircase(self, state, k, primary, progress, attempts):
+        probe = not primary and state.pending_probe_k == k
+        # An exercise can schedule the retest while a primary rollout is in flight.
+        scheduled_retest = (state.pending_probe_k if primary and self.bottleneck is not None
+                            and self.bottleneck.is_retesting(state) else None)
+        self.staircase.update_after_group(state, self.step(), k, primary, progress)
+        if scheduled_retest is not None:
+            state.pending_probe_k = scheduled_retest
+            state.rewind_cooldown = 0
+        if self.bottleneck is not None and probe:
+            self.bottleneck.observe_probe(state, k, attempts)
+            self.bottleneck.on_parent_probe(state, k, passed=state.k_star == k)
 
     def _progress_rewards(self, task_id: str, k: int, rewards: list[float]) -> tuple[float, list[float]]:
         if self.mode != "rewind" or k == 0 or task_id not in self.tasks:
@@ -218,6 +274,8 @@ class RolloutBridge:
                 attempts = reused
             rewards = [trial.reward for trial in attempts if trial.reward is not None]
             baseline, prog_rewards = self._progress_rewards(entry.task_id, k, rewards)
+            if self.bottleneck is not None and prog_rewards:
+                self.bottleneck.on_group(entry.task_id)
             self._record(state, phase="train", k=k, primary=True, rewards=rewards,
                          effective_timeout=timeout, baseline=baseline,
                          progress_rewards=prog_rewards, reused_calibration=True,
@@ -237,7 +295,9 @@ class RolloutBridge:
                     and not self.staircase.cfg.ablation_fixed_k
                     and not self.staircase.cfg.ablation_random_k):
                 await self._ensure_next_startable(entry, task, state)
-            self.staircase.update_after_group(state, self.step(), k, primary, prog_rewards)
+            self._update_staircase(state, k, primary, prog_rewards, attempts)
+            if self.bottleneck is not None:
+                self.bottleneck.on_group(entry.task_id)
         self._record(state, phase="train", k=k, primary=primary, rewards=rewards,
                      effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards,
                      calibration_version_delta=version_delta)
@@ -256,6 +316,8 @@ class RolloutBridge:
         if self.mode == "rewind":
             # Pool.review archives the original trajectories before applying the verdict.
             self.pool.review_progress[entry.task_id] = prog_rewards
+        if self.bottleneck is not None and state.bottleneck_id is not None and entry.status == ACTIVE:
+            self.pool.protected_review.add(entry.task_id)
         if prog_rewards and self.mode != "filter_only":
             mean = sum(prog_rewards) / len(prog_rewards)
             if not primary:
@@ -275,7 +337,7 @@ class RolloutBridge:
                 if (mean >= rules.band_high and (k > 0 or anchor_candidate)
                         or mean <= rules.band_low and has_next):
                     self.pool.protected_review.add(entry.task_id)
-            self.staircase.update_after_group(state, self.step(), k, primary, prog_rewards)
+            self._update_staircase(state, k, primary, prog_rewards, attempts)
         self._record(state, phase="review", k=k, primary=primary, rewards=rewards,
                      effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards)
         return attempts

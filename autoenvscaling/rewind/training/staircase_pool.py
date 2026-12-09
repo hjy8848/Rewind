@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from random import Random
 
-from autoenvscaling.rewind.schemas import StaircaseState
+from autoenvscaling.rewind.schemas import ProbeStat, StaircaseState
 
 
 @dataclass(frozen=True)
@@ -20,8 +21,10 @@ class StaircaseConfig:
 
 
 class StaircaseTaskPool:
-    def __init__(self, cfg: StaircaseConfig | None = None):
+    def __init__(self, cfg: StaircaseConfig | None = None, *,
+                 is_waiting: Callable[[StaircaseState], bool] | None = None):
         self.cfg = cfg if cfg is not None else StaircaseConfig()
+        self.is_waiting = is_waiting
 
     @staticmethod
     def prev_startable(state: StaircaseState, k: int) -> int:
@@ -38,6 +41,8 @@ class StaircaseTaskPool:
             if state.k_star == 0 or self.cfg.ablation_no_local_mix or rng.random() < 0.75:
                 return state.k_star, True
             return self.prev_startable(state, state.k_star), False
+        if self.is_waiting is not None and self.is_waiting(state):
+            return state.k_star, True
         if state.pending_probe_k is not None:
             return state.pending_probe_k, False
         return state.k_star, True
@@ -85,6 +90,11 @@ class StaircaseTaskPool:
         # Default probe-rewind policy.
         if not is_primary_k:
             if state.pending_probe_k == k_used:
+                if self.is_waiting is not None:
+                    stat = state.probe_stats.setdefault(k_used, ProbeStat())
+                    stat.groups += 1
+                    stat.rollouts += len(group_rewards)
+                    stat.full_successes += sum(reward >= 1.0 for reward in group_rewards)
                 state.pending_probe_k = None
                 if mean >= 0.25 and variance > 0.0:
                     state.k_star = k_used
@@ -96,6 +106,11 @@ class StaircaseTaskPool:
                     state.consecutive_high = 0
             return
 
+        waiting = self.is_waiting is not None and self.is_waiting(state)
+        if self.is_waiting is not None and mean >= 0.75:
+            state.history[-1]["full_success_rate"] = (
+                sum(reward >= 1.0 for reward in group_rewards) / len(group_rewards)
+            )
         in_cooldown = state.rewind_cooldown > 0
         if in_cooldown:
             state.rewind_cooldown -= 1
@@ -104,7 +119,7 @@ class StaircaseTaskPool:
             state.consecutive_high += 1
             state.consecutive_low = 0
             if state.k_star > 0:
-                if not in_cooldown:
+                if not in_cooldown and not waiting:
                     state.pending_probe_k = self.prev_startable(state, state.k_star)
                     state.consecutive_high = 0
             elif state.consecutive_high >= threshold:
@@ -121,7 +136,8 @@ class StaircaseTaskPool:
                     state.rewind_cooldown = 0
                     state.pending_probe_k = None
                     state.mastered_zero = False
-                    state.sampling_weight = 1.0
+                    if not waiting:
+                        state.sampling_weight = 1.0
         else:
             state.consecutive_high = 0
             state.consecutive_low = 0

@@ -28,6 +28,11 @@ from autoenvscaling.rewind.runtime import (
 )
 from autoenvscaling.rewind.schemas import CalibrationResult, ParsedTask, StaircaseState
 from autoenvscaling.rewind.training.b2_sft_collector import collect_sft
+from autoenvscaling.rewind.training.bottleneck import (
+    BottleneckConfig,
+    BottleneckManager,
+    discard_partial_line,
+)
 from autoenvscaling.rewind.training.generation import (
     ProposerStreamlineConfig,
     generation_factory,
@@ -53,7 +58,7 @@ from autoenvscaling.trajectories.schema import SolverTrajectory, Turn
 from autoenvscaling.validation.harbor_runner import HarborRunner
 
 CONDITIONS = {"exp_b1_filter": "b1", "exp_b2_sft_rl": "b2", "exp_b3_text_hint": "b3",
-              "exp_rewind": "rewind"}
+              "exp_rewind": "rewind", "bottleneck": "rewind"}
 
 
 def overlay(base: dict, update: dict) -> dict:
@@ -62,6 +67,15 @@ def overlay(base: dict, update: dict) -> dict:
         prior = result.get(key)
         result[key] = overlay(prior, value) if isinstance(prior, dict) and isinstance(value, dict) else value
     return result
+
+
+def load_training_config(base: Path, config: Path) -> dict:
+    defaults = tomllib.loads(base.read_text(encoding="utf-8"))
+    overrides = tomllib.loads(config.read_text(encoding="utf-8"))
+    parent = overrides.pop("extends", None)
+    if parent is not None:
+        defaults = overlay(defaults, tomllib.loads(config.with_name(parent).read_text(encoding="utf-8")))
+    return overlay(defaults, overrides)
 
 
 def _read_prepared_rows(path: Path) -> list[ParsedTask]:
@@ -145,9 +159,10 @@ def install_week1_parent_feedback(path: Path, pool: RewindPool) -> bool:
 
 
 class BudgetedLoop(SelfPlayLoop):
-    def __init__(self, *args, ledger, adaptive_oversampling=False, **kwargs):
+    def __init__(self, *args, ledger, adaptive_oversampling=False, bottleneck=None, **kwargs):
         self.ledger = ledger
         self.adaptive_oversampling = adaptive_oversampling
+        self.bottleneck = bottleneck
         super().__init__(*args, **kwargs)
         self.recent_batches: deque[tuple[int, int]] = deque(maxlen=8)
         if adaptive_oversampling:
@@ -198,6 +213,23 @@ class BudgetedLoop(SelfPlayLoop):
         if self.config.mode == STATIC:
             events = tuple(event for event in events if event == REVIEW)
         return await super().refresh(endpoint, step, events)
+
+    async def generate(self, endpoint, step, *, train):
+        if self.bottleneck is not None:
+            cfg = self.bottleneck.cfg
+            assignments = self.bottleneck.take_pending(cfg.max_new_per_round)
+            if assignments:
+                proposer = self.proposer_spec(endpoint)
+                pipeline = self.pipeline_factory(proposer, endpoint)
+                result = await pipeline.run_round(
+                    assignments, episodes_per_assignment=cfg.exercises_per_bottleneck,
+                    round_id=f"round-{step:06d}-bn", step=step,
+                )
+                self.log("generate_bottleneck", step=step, round=result.summary(), pool=self.pool.summary())
+                if self.ledger.should_stop():
+                    self._stop_with_current_checkpoint()
+                    return []
+        return await super().generate(endpoint, step, train=train)
 
 
 async def _verify_and_write_metadata(
@@ -313,6 +345,10 @@ async def _calibrate_initial_pool(
 
 async def run(args, config):
     mode = config["calibrator"]["mode"]
+    bottleneck_cfg = BottleneckConfig(**config.get("bottleneck", {})) if mode == "rewind" else BottleneckConfig()
+    proposer_model = config.get("models", {}).get("proposer_model", "")
+    if bottleneck_cfg.enabled and not proposer_model and not args.collect_sft:
+        raise ValueError("bottleneck training requires models.proposer_model")
     proposer_cfg = ProposerStreamlineConfig.from_dict(config.get("proposer"))
     settings = Settings(work_dir=args.out)
     settings.sandbox.backend = config["sandbox"]["backend"]
@@ -360,7 +396,7 @@ async def run(args, config):
     await _verify_and_write_metadata(
         args.out,
         condition=condition,
-        config=config,
+        config=config if bottleneck_cfg.enabled else {k: v for k, v in config.items() if k != "bottleneck"},
         holdout_digest=holdout_digest,
         solver_prompt=chat.system_prompt,
         proposer_prompt=proposer,
@@ -386,16 +422,22 @@ async def run(args, config):
 
     trainer = _build_trainer(args, config)
     state_path = args.out / "rollout_groups.jsonl"
-    proposer_model = config.get("models", {}).get("proposer_model", "")
     mode_config = FRONTIER if proposer_model else STATIC
     pool = RewindPool.load(args.out / "pool", capacity=config.get("pool_capacity", len(tasks)))
     pool.held_out = set(held_out)
+    bottleneck = None
+    if bottleneck_cfg.enabled:
+        bottleneck = BottleneckManager(bottleneck_cfg, pool, mode=mode,
+                                       events_path=args.out / "bottleneck_events.jsonl")
+        pool.bottleneck = bottleneck
+        for path in (state_path, args.out / "generated_tasks.jsonl", args.out / "generated_task_audit.jsonl"):
+            discard_partial_line(path)
     loop = BudgetedLoop(settings, LoopConfig(
         mode=mode_config, train_proposer=False, total_solver_steps=args.dry_run_steps or args.steps,
         proposer_model=proposer_model,
         max_concurrent_solver_envs=concurrency, solver_chat=chat, seed=config["seed"],
     ), pool=pool, trainer=trainer, run_dir=args.out, ledger=ledger,
-        adaptive_oversampling=config.get("adaptive_oversampling", False))
+        adaptive_oversampling=config.get("adaptive_oversampling", False), bottleneck=bottleneck)
     loop.schedule = replace(loop.schedule, refresh_pool=True)
     if isinstance(trainer, FixedEndpointTrainer):
         trainer.next_index = loop.state.solver_steps
@@ -403,21 +445,28 @@ async def run(args, config):
         await trainer.close()
         return 0
     endpoint = configure_solver((await trainer.acquire()).endpoint, neutral=neutral)
-    bridge = RolloutBridge(pool, StaircaseTaskPool(StaircaseConfig(**config.get("staircase", {}))),
+    staircase = StaircaseTaskPool(StaircaseConfig(**config.get("staircase", {})),
+                                  is_waiting=bottleneck.is_waiting if bottleneck else None)
+    bridge = RolloutBridge(pool, staircase,
                            mode=mode, settings=settings, runner=runner, ledger=ledger,
                            rng=Random(config["seed"] + loop.state.solver_steps),
                            step=lambda: loop.state.solver_steps + 1, journal=state_path,
                            policy_version=lambda: loop.state.solver_steps,
                            base_max_turns=base_turns, binary=config.get("reward_mode") == "binary",
-                           neutral=neutral, condition=condition)
+                           neutral=neutral, condition=condition, bottleneck=bottleneck)
+    rollout_revisions = {}
     for row in load_jsonl_rows(state_path, allow_truncated_tail=True):
         pool.staircase[row["task_id"]] = StaircaseState.model_validate(row["state"])
+        if bottleneck is not None:
+            rollout_revisions[row["task_id"]] = row.get("bottleneck_event_number", 0)
+    if bottleneck is not None:
+        bottleneck.restore_staircase(rollout_revisions)
     restore_generated(args.out / "generated_tasks.jsonl", bridge)
     if proposer_model:
         loop.pipeline_factory = generation_factory(settings=settings, bridge=bridge, runner=runner,
                                                    out=args.out, neutral=neutral, base_turns=base_turns,
                                                    held_out=held_out, concurrency=concurrency,
-                                                   proposer_cfg=proposer_cfg)
+                                                   proposer_cfg=proposer_cfg, bottleneck=bottleneck)
     await _calibrate_initial_pool(
         tasks, results_path=args.out / "calibration.jsonl", endpoint=endpoint, settings=settings,
         mode=mode, runner=runner, ledger=ledger, offline=offline, base_turns=base_turns,
@@ -431,7 +480,15 @@ async def run(args, config):
         await trainer.close()
     else:
         with ledger.measure("train"):
-            await loop.run()
+            resume_generation = bottleneck is not None and any(
+                record.status == "generating" for record in bottleneck.records.values()
+            )
+            if resume_generation:
+                await loop.generate(endpoint, loop.state.solver_steps, train=False)
+            if resume_generation and ledger.should_stop():
+                await trainer.close()
+            else:
+                await loop.run()
     totals = ledger.totals()
     efficiency = {"condition": condition, "admitted": len(pool.entries),
                   "api_cost_usd": totals.api_cost_usd, "gpu_hours": totals.gpu_seconds / 3600,
@@ -466,8 +523,7 @@ def main(argv=None):
     if args.dry_run_steps is not None and args.dry_run_steps < 1:
         cli.error("dry-run-steps must be positive")
     try:
-        config = overlay(tomllib.loads(args.base.read_text(encoding="utf-8")),
-                         tomllib.loads(args.config.read_text(encoding="utf-8")))
+        config = load_training_config(args.base, args.config)
         if args.ablation:
             overrides = tomllib.loads(args.ablation.read_text(encoding="utf-8"))
             if overrides.get("harness", {}).get("invert_neutral_prompt"):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NotRequired
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from typing_extensions import TypedDict
@@ -150,6 +150,13 @@ class StaircaseGroup(TypedDict):
     is_primary_k: bool
     mean: Reward
     var: NonNegativeFloat
+    full_success_rate: NotRequired[Reward]
+
+
+class ProbeStat(JsonRecord):
+    groups: NonNegativeInt = 0
+    rollouts: NonNegativeInt = 0
+    full_successes: NonNegativeInt = 0
 
 
 class StaircaseState(JsonRecord):
@@ -165,6 +172,17 @@ class StaircaseState(JsonRecord):
     mastered_zero: bool = False
     sampling_weight: NonNegativeFloat = 1.0
     history: list[StaircaseGroup] = Field(default_factory=list)
+    probe_stats: dict[NonNegativeInt, ProbeStat] = Field(default_factory=dict)
+    bottleneck_id: str | None = None
+    depth: NonNegativeInt = 0
+    parent_bottleneck_id: str | None = None
+
+    @field_validator("probe_stats", mode="before")
+    @classmethod
+    def coerce_probe_keys(cls, value: object) -> object:
+        if isinstance(value, dict):
+            return {int(k) if isinstance(k, str) and k.isdigit() else k: v for k, v in value.items()}
+        return value
 
     @model_validator(mode="after")
     def validate_starts(self) -> StaircaseState:
@@ -174,6 +192,28 @@ class StaircaseState(JsonRecord):
         if self.pending_probe_k is not None and self.pending_probe_k not in self.startable_k:
             raise ValueError("pending_probe_k must be in startable_k")
         return self
+
+
+class BottleneckRecord(JsonRecord):
+    bottleneck_id: str
+    task_id: str
+    k_b: NonNegativeInt
+    k_star: NonNegativeInt
+    segment_steps: list[int]
+    triggered_step: NonNegativeInt
+    probe_groups: NonNegativeInt
+    probe_rollouts: NonNegativeInt
+    probe_full_successes: NonNegativeInt
+    k_star_full_success_rate: Reward
+    status: Literal[
+        "pending", "generating", "training", "retesting", "unlocked", "unresolved",
+        "generation_failed",
+    ] = "pending"
+    exercise_task_ids: list[str] = Field(default_factory=list)
+    exercise_groups_trained: NonNegativeInt = 0
+    retests: NonNegativeInt = 0
+    retest_results: list[dict] = Field(default_factory=list)
+    api_cost_usd: NonNegativeFloat = 0.0
 
 
 class BudgetEvent(JsonRecord):

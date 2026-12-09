@@ -190,8 +190,10 @@ def build_assignments(rollouts_by_task: Mapping[str, Sequence[SolverTrajectory]]
 
 def render_assignment(assignment: Assignment) -> str:
     """The assignment as the proposer reads it (``assignment/ASSIGNMENT.md``)."""
-    rate = f"{assignment.solver_pass_rate:.2f}"
     extra = assignment.extra or {}
+    if extra.get("rendered_markdown"):
+        return extra["rendered_markdown"]
+    rate = f"{assignment.solver_pass_rate:.2f}"
     mean = extra.get("mean_reward")
     lines = [
         f"# Assignment {assignment.assignment_id}",
