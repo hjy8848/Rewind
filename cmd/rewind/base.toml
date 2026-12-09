@@ -45,6 +45,7 @@ max_full_successes = 1
 exercises_per_bottleneck = 3
 max_new_per_round = 8
 extra_capacity = 16
+priority_slots_per_batch = 2
 retest_after_groups = 4
 max_training_wait_steps = 16
 max_retests = 2

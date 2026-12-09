@@ -10,6 +10,7 @@ from dataclasses import asdict, replace
 from math import ceil
 from pathlib import Path
 from random import Random
+from typing import Protocol, TypedDict, runtime_checkable
 
 from autoenvscaling.calibration.solver import SolverEndpoint
 from autoenvscaling.config import Settings
@@ -158,12 +159,24 @@ def install_week1_parent_feedback(path: Path, pool: RewindPool) -> bool:
     return bool(parents)
 
 
+class SolverUpdateReceipt(TypedDict):
+    update_index: int
+    step: int
+    group_ids: list[str]
+
+
+@runtime_checkable
+class ConfirmsSolverUpdates(Protocol):
+    def confirmed_update(self, update_index: int) -> SolverUpdateReceipt: ...
+
+
 class BudgetedLoop(SelfPlayLoop):
     def __init__(self, *args, ledger, adaptive_oversampling=False, bottleneck=None, **kwargs):
         self.ledger = ledger
         self.adaptive_oversampling = adaptive_oversampling
         self.bottleneck = bottleneck
         super().__init__(*args, **kwargs)
+        self.update_receipts = self.trainer if isinstance(self.trainer, ConfirmsSolverUpdates) else None
         self.recent_batches: deque[tuple[int, int]] = deque(maxlen=8)
         if adaptive_oversampling:
             for row in load_jsonl_rows(self.run_dir / "metrics.jsonl", allow_truncated_tail=True):
@@ -175,8 +188,8 @@ class BudgetedLoop(SelfPlayLoop):
     def log(self, event, **data):
         super().log(event, **data)
         if event == "solver_update" and self.bottleneck is not None:
-            if isinstance(self.trainer, MilesBridgeTrainer):
-                self.bottleneck.on_solver_update(**self.trainer.confirmed_update(data["update_index"]))
+            if self.update_receipts is not None:
+                self.bottleneck.on_solver_update(**self.update_receipts.confirmed_update(data["update_index"]))
             else:
                 self.bottleneck.check_training_waits(data["step"])
         if event in {"solver_update", "solver_step_empty", "proposer_update"} and self.ledger.should_stop():
@@ -206,7 +219,17 @@ class BudgetedLoop(SelfPlayLoop):
                      recent_groups_kept=kept, recent_envs_tried=tried)
             self.config.oversample_envs = extras
         try:
-            batch = await super().collect_solver_batch(endpoint, step)
+            if self.bottleneck is None:
+                batch = await super().collect_solver_batch(endpoint, step)
+            else:
+                priority_slots = min(self.bottleneck.cfg.priority_slots_per_batch,
+                                     self.settings.selfplay.solver_envs_per_batch)
+                with self.pool.sampling(
+                    priority_slots, count_rollout_variance=self.update_receipts is None,
+                ) as variance_groups:
+                    batch = await super().collect_solver_batch(endpoint, step)
+                if variance_groups:
+                    self.bottleneck.on_rollout_groups(step, variance_groups)
         finally:
             self.config.oversample_envs = original_extras
         if self.adaptive_oversampling and batch.envs_tried:
@@ -238,6 +261,8 @@ class BudgetedLoop(SelfPlayLoop):
                 if self.ledger.should_stop():
                     self._stop_with_current_checkpoint()
                     return []
+            with self.pool.sampling(0):
+                return await super().generate(endpoint, step, train=train)
         return await super().generate(endpoint, step, train=train)
 
 

@@ -88,3 +88,11 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
     - **Group B (`solver_on`)**: **2 / 10 admitted (20.0%)** (`png-lsb-cipher-recovery` 0.318, `debug-cron-scheduler` 0.592); `too_hard = 1/10`; `too_easy = 7/10`; mean solver score across 10 tasks = `0.709`.
 - **Next step**:
   - Decide proposer/rubric configuration (`disable_solver_tool`, `rubric_review`) and move to NPU (8× Ascend 910B3 DP=8 `Qwen3.5-9B`) + `a3`/`a2` high-concurrency RL runs.
+
+---
+
+## 2026-12-09 — Codex, rewind-phase-2-3
+
+- `Prioritize REWIND bottlenecks and support rollout practice counts` reserves two solver-batch slots by default. Retesting parents go first, followed by active exercises rotated across bottlenecks. The existing weighted sampler fills the rest of the batch.
+- Trainers can provide an update receipt. For a trainer without one, scored rollout groups with reward variance earn practice credit, marked `rollout_variance` in the journal. Admission events include the exercise's initial `k_star` and `n_steps`.
+- Full pytest passed with 474 tests and 19 skips. The 256-task, 16-groups-per-step fixture unlocked the parent at step 3. Run the live RL smoke when a training allocation is available.

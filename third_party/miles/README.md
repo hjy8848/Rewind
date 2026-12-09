@@ -56,7 +56,8 @@ Four modes:
   REWIND's bottleneck mode requires the current patch on Miles' synchronous `train.py`.
   The worker confirms each numbered batch after actor training and weight publication, including
   the final update. The confirmation lists solver groups with nonzero training signal after
-  tokenization and Miles' final batch trimming. A fixed-endpoint dry run does not earn practice credit.
+  tokenization and Miles' final batch trimming. With a fixed endpoint, REWIND counts scored groups
+  with reward variance and labels their events `rollout_variance`.
 - **carry**. The paper's solver-training loop (`autoenvscaling/training/carry/`,
   `--preset carry-solver`). Miles samples environments from a pool export, runs Pi in a sandbox
   per episode through the recording proxy (`python -m autoenvscaling.training.carry proxy`),

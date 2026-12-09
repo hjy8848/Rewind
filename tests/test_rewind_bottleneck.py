@@ -29,6 +29,7 @@ from autoenvscaling.rewind.training.rollout_fn import RewindPool, RolloutBridge
 from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
 from autoenvscaling.sandbox.base import ExecResult
 from autoenvscaling.selfplay.loop import FRONTIER, LoopConfig
+from autoenvscaling.selfplay.trainer import FixedEndpointTrainer
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.training.miles import bridge as miles_bridge
 from autoenvscaling.training.miles.rollout import encode_rows
@@ -379,10 +380,142 @@ async def test_only_confirmed_trainable_groups_from_final_batch_count(tmp_path):
     assert (await asyncio.wait_for(running, 3)).solver_steps == 1
     assert manager.records[bid].exercise_groups_trained == 1
     assert manager.records[bid].status == "training"
+    assert load_jsonl_rows(manager.events_path)[-1]["count_source"] == "confirmed_update"
     receipt = await trainer.recover_update(1)
     manager.on_solver_update(**receipt)
     assert manager.records[bid].exercise_groups_trained == 1
     assert await trainer.recover_update(2) is None
+
+
+def test_priority_slots_prefer_retests_then_rotate_among_active_exercises(tmp_path):
+    cfg = BottleneckConfig(enabled=True, exercises_per_bottleneck=2, retest_after_groups=1)
+    bridge, manager, parent = make_bridge(tmp_path, cfg)
+    pool = bridge.pool
+    pool.capacity = 12
+    families = []
+    for name in ("retest", "training-a", "training-b", "training-c"):
+        task = make_task(tmp_path, name, name)
+        entry = pool.admit(task, copy=False)
+        bridge.add_task(entry.task_id, bridge.tasks[parent.task_id], calibration(task))
+        trigger(bridge, entry)
+        [assignment] = manager.take_pending(1)
+        first = exercise(bridge, manager, assignment, tmp_path, f"{name}-first")
+        second = exercise(bridge, manager, assignment, tmp_path, f"{name}-second")
+        second.status = RESERVE
+        bid = assignment.assignment_id
+        manager.on_exercise_result(bid, first.task_id, True, sample=0, step=0)
+        manager.on_exercise_result(bid, second.task_id, True, sample=1, step=0)
+        if name == "retest":
+            manager.on_solver_update(0, 1, [first.task_id])
+            retesting_parent = entry
+        else:
+            families.append(first.task_id)
+        pool.staircase[entry.task_id].sampling_weight = 0.0
+        pool.staircase[first.task_id].sampling_weight = 0.0
+    rng = Random(0)
+    visited = set()
+    for _ in families:
+        with pool.sampling(cfg.priority_slots_per_batch):
+            assert pool.sample(1, rng) == [retesting_parent]
+            [practice] = pool.sample(1, rng, exclude={retesting_parent.task_id})
+            visited.add(practice.task_id)
+            assert pool.sample(1, rng, exclude={retesting_parent.task_id, practice.task_id}) == [parent]
+    assert visited == set(families)
+    manager.cfg = replace(cfg, enabled=False)
+    assert pool.sample(1, rng) == [parent]
+
+
+async def test_bottleneck_completes_with_256_active_tasks_and_16_groups_per_step(tmp_path):
+    bridge, manager, parent = make_bridge(tmp_path)
+    pool = bridge.pool
+    pool.capacity = 256
+    state = trigger(bridge, parent)
+    [assignment] = manager.take_pending(1)
+    for index in range(manager.cfg.exercises_per_bottleneck):
+        practice = exercise(bridge, manager, assignment, tmp_path, f"practice-{index}")
+        manager.on_exercise_result(assignment.assignment_id, practice.task_id, True, sample=index, step=0)
+    for index in range(256 - len(pool.entries)):
+        name = f"ordinary-{index}"
+        task = make_task(tmp_path, name, name)
+        entry = pool.admit(task, copy=False)
+        bridge.add_task(entry.task_id, parse_task(task), calibration(task, k=0))
+    assert len(pool.active()) == 256
+    bridge.settings.selfplay.solver_envs_per_batch = 16
+    bridge.settings.selfplay.solver_rollouts_per_env = 4
+
+    class ReceiptTrainer(FixedEndpointTrainer):
+        def __init__(self, endpoint):
+            super().__init__(endpoint)
+            self.receipts = {}
+
+        async def submit(self, handle, groups, *, role):
+            await super().submit(handle, groups, role=role)
+            index = handle.update_index
+            self.receipts[index] = {"update_index": index, "step": index + 1,
+                                    "group_ids": [group.group_id for group in groups]}
+
+        def confirmed_update(self, update_index):
+            return self.receipts[update_index]
+
+    async def draw(entry, task, n, endpoint, k, *, phase):
+        rewards = [1.0, 0.2, 0.2, 0.2] if entry == parent and k == 1 else [0.0, 1.0] * 2
+        return [SolverTrajectory(f"{entry.task_id}-{i}", entry.task_id, "solver",
+                                 [Turn("user", "act"), Turn("assistant", str(i))], reward=reward)
+                for i, reward in enumerate(rewards)], 30
+
+    bridge._draw = draw
+    trainer = ReceiptTrainer(SolverEndpoint("http://unused.test/v1", "solver"))
+    loop = train.BudgetedLoop(
+        bridge.settings, LoopConfig(mode=FRONTIER, proposer_model="p", total_solver_steps=3),
+        trainer=trainer, pool=pool, run_dir=tmp_path, ledger=bridge.ledger, bottleneck=manager,
+        rollout_fn=bridge.rollout_fn,
+    )
+    bridge.step = lambda: loop.state.solver_steps + 1
+    bridge.policy_version = lambda: loop.state.solver_steps
+    await loop.run()
+    record = manager.records[assignment.assignment_id]
+    assert all(size == 16 for _, _, size in trainer.submitted)
+    assert set(trainer.receipts[0]["group_ids"][:2]).issubset(record.exercise_task_ids)
+    assert trainer.receipts[2]["group_ids"][0] == parent.task_id
+    assert record.exercise_groups_trained >= manager.cfg.retest_after_groups
+    assert record.status == "unlocked" and state.k_star == 1
+    [retest] = record.retest_results
+    assert retest["global_step"] <= manager.cfg.max_training_wait_steps
+    events = load_jsonl_rows(manager.events_path)
+    assert {event["count_source"] for event in events if "count_source" in event} == {"confirmed_update"}
+
+
+async def test_plain_trainer_counts_variable_rollouts_even_when_discarded_as_surplus(tmp_path):
+    cfg = BottleneckConfig(enabled=True, exercises_per_bottleneck=2, retest_after_groups=1)
+    bridge, manager, parent = make_bridge(tmp_path, cfg)
+    trigger(bridge, parent)
+    [assignment] = manager.take_pending(1)
+    constant = exercise(bridge, manager, assignment, tmp_path, "constant")
+    variable = exercise(bridge, manager, assignment, tmp_path, "variable")
+    for sample, entry in enumerate((constant, variable)):
+        manager.on_exercise_result(assignment.assignment_id, entry.task_id, True, sample=sample, step=0)
+    bridge.pool.sample = lambda n, rng, exclude: [parent, constant, variable]
+    bridge.settings.selfplay.solver_envs_per_batch = 1
+    bridge.settings.selfplay.solver_rollouts_per_env = 2
+
+    async def draw(entry, task, n, endpoint, k, *, phase):
+        return [SolverTrajectory(f"{entry.task_id}-{i}", entry.task_id, "solver",
+                                 [Turn("user", "act"), Turn("assistant", str(i))],
+                                 reward=0.5 if entry == constant else float(i)) for i in range(n)], 30
+
+    bridge._draw = draw
+    trainer = FixedEndpointTrainer(SolverEndpoint("http://unused.test/v1", "solver"), tmp_path / "batches")
+    loop = train.BudgetedLoop(
+        bridge.settings, LoopConfig(mode=FRONTIER, proposer_model="p", total_solver_steps=1),
+        trainer=trainer, pool=bridge.pool, run_dir=tmp_path, ledger=bridge.ledger, bottleneck=manager,
+        rollout_fn=bridge.rollout_fn,
+    )
+    await loop.run()
+    assert {row["group_id"] for row in load_jsonl_rows(tmp_path / "batches/batch_000000.jsonl")} == {parent.task_id}
+    record = manager.records[assignment.assignment_id]
+    assert record.status == "retesting" and record.exercise_groups_trained == 1
+    event = load_jsonl_rows(manager.events_path)[-1]
+    assert event["count_source"] == "rollout_variance" and event["exercise_task_ids"] == [variable.task_id]
 
 
 class LocalSandbox:
@@ -638,6 +771,10 @@ async def test_generation_round_resumes_completed_episode_and_admits_only_calibr
     assert rows[1]["validation"]["checks"][-1]["name"] == "rewind_bottleneck_not_copy"
     assert rows[1]["validation"]["checks"][-1]["passed"] is False
     assert [row["bottleneck_id"] for row in load_jsonl_rows(tmp_path / "generated_task_audit.jsonl")] == [bid, bid]
+    events = [row for row in load_jsonl_rows(manager.events_path) if row["event"] == "exercise_result"]
+    assert [(row["admitted"], row["k_star"], row["n_steps"]) for row in events] == [
+        (True, 1, child.n_steps), (False, None, None),
+    ]
     assert [row["event"] for row in load_jsonl_rows(tmp_path / "metrics.jsonl")] == [
         "generate_bottleneck", "generate",
     ]

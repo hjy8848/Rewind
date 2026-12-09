@@ -1,5 +1,6 @@
 """Bind REWIND's sampling and review policy to the upstream self-play loop."""
 
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from autoenvscaling.rewind.schemas import (
 from autoenvscaling.rewind.training.prompt_builder import configure_solver, text_hint
 from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
 from autoenvscaling.tasks import HarborTask
+from autoenvscaling.trajectories.export import scored_solver_reward
 from autoenvscaling.trajectories.schema import SolverTrajectory
 
 
@@ -35,6 +37,8 @@ class RewindPool(Pool):
         self.execution_paths: dict[str, Path] = {}
         self.held_out: set[str] = set()
         self.bottleneck = None
+        self._priority_slots: int | None = None
+        self._variance_groups: list[str] | None = None
 
     def admit(self, task, *args, **kwargs):
         if task.task_id in self.held_out:
@@ -71,6 +75,17 @@ class RewindPool(Pool):
             return HarborTask(self.execution_paths[entry.task_id])
         return super().task(entry)
 
+    @contextmanager
+    def sampling(self, priority_slots: int, *, count_rollout_variance: bool = False):
+        """Share the priority quota across all waves of one solver batch."""
+        self._priority_slots = priority_slots
+        self._variance_groups = [] if count_rollout_variance else None
+        try:
+            yield self._variance_groups
+        finally:
+            self._priority_slots = None
+            self._variance_groups = None
+
     def sample(self, n, rng, exclude=()):
         if not self.weighted or not self.staircase:
             return super().sample(n, rng, exclude)
@@ -78,6 +93,15 @@ class RewindPool(Pool):
         active = sorted((entry for entry in self.active() if entry.task_id not in excluded),
                         key=lambda entry: entry.task_id)
         selected = []
+        manager = self.bottleneck
+        if manager is not None and manager.enabled:
+            slots = manager.cfg.priority_slots_per_batch if self._priority_slots is None else self._priority_slots
+            if (limit := min(n, slots)) > 0:
+                available = {entry.task_id for entry in active}
+                selected = [self.entries[task] for task in manager.priority_tasks(available, limit)]
+                active = [entry for entry in active if entry.task_id in available]
+                if self._priority_slots is not None:
+                    self._priority_slots -= len(selected)
         while active and len(selected) < n:
             weights = [self.staircase[e.task_id].sampling_weight if e.task_id in self.staircase
                        else 1.0 for e in active]
@@ -86,6 +110,15 @@ class RewindPool(Pool):
             index = rng.choices(range(len(active)), weights=weights)[0]
             selected.append(active.pop(index))
         return selected
+
+    def record_rollouts(self, task_id, trajectories, step, *, count_exposure=True):
+        super().record_rollouts(task_id, trajectories, step, count_exposure=count_exposure)
+        # Solver draws are archived before RL grouping; pool reviews do not count exposure.
+        if count_exposure and self._variance_groups is not None:
+            rewards = {scored_solver_reward(trial) for trial in trajectories}
+            rewards.discard(None)
+            if len(rewards) > 1:
+                self._variance_groups.append(task_id)
 
     def apply_review(self, reports, step, *, require_variance=True):
         reports = {
