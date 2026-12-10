@@ -199,3 +199,11 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Rollout is NO LONGER the main bottleneck on 64 dual-host slots (`14 min` for 128 rollouts; `~7 min` for `8×8 = 64` rollouts).
   - The actual Step 1 bottleneck was **`actor_s = 44.1 min`** driven by (1) `2.17M` tokens/step from `16×8` × ~17k-token thinking trajectories and (2) `use_remove_padding=False` padding every row up to the longest trajectory in the batch (62× length variance).
   - Recommended combined levers to bring total step time from **~63 min → ~4–12 min** without leaving Terminal-Bench: (a) `actor_rollout_ref.model.use_remove_padding=True`, (b) `solver_envs_per_batch=8` (`8×8 = 64` rows/step, matching Proposition 1), (c) cap/disable thinking or lower `--max-tokens` (`8192–16384`) to cut avg trajectory length from 17k → 4k–6k, and (d) resume from existing `calibration.jsonl` + `global_step_1` after deciding the exact shared protocol across all 3 arms.
+
+---
+
+## 2026-12-11 — Codex, rewind-phase-2-3 (PDDL migration)
+
+- `019a32e` adds PDDL data preparation, Solver episodes, scanning, B1/REWIND/Bottleneck training, task generation and checkpoint evaluation. The only change to terminal code is the optional `assignment_builder` parameter on `BottleneckManager`. PDDL-specific dependencies are opt-in extras.
+- Local validation passed with 510 tests and 24 skips. The official generators produced two sample tasks in each of the five core domains. Sokoban reached 50 agreements between the local executor and unified-planning. Fake-client tests exercised training, receipt recovery and bottleneck retesting.
+- Next step: finish P0 dataset and planner acceptance for the remaining four domains, then run a small frozen-Solver scan before a veRL smoke update. Full data and live model runs are pending. See `cmd/rewind_pddl/README.md`.
