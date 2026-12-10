@@ -144,9 +144,49 @@ def _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, tok
         publish_started = monotonic()
         trainer.checkpoint_manager.update_weights(step)
         confirm_training_update(control_dir, index)
+        publish_s = monotonic() - publish_started
+        log_prob_s = actor_started - log_prob_started
+        actor_s = save_started - actor_started
+        checkpoint_s = publish_started - save_started
+        prepare_s = log_prob_started - started
         print(f"Rewind step {step}: rows={len(rows)} tokens={tokens} "
-              f"prepare_s={log_prob_started - started:.2f} "
-              f"log_prob_s={actor_started - log_prob_started:.2f} "
-              f"actor_s={save_started - actor_started:.2f} "
-              f"checkpoint_s={publish_started - save_started:.2f} "
-              f"publish_s={monotonic() - publish_started:.2f}", flush=True)
+              f"prepare_s={prepare_s:.2f} "
+              f"log_prob_s={log_prob_s:.2f} "
+              f"actor_s={actor_s:.2f} "
+              f"checkpoint_s={checkpoint_s:.2f} "
+              f"publish_s={publish_s:.2f}", flush=True)
+        _log_swanlab(step, rows=rows, tokens=tokens, metrics=metrics, timings={
+            "time/prepare_s": prepare_s, "time/log_prob_s": log_prob_s,
+            "time/actor_s": actor_s, "time/checkpoint_s": checkpoint_s, "time/publish_s": publish_s,
+        })
+
+
+_SWANLAB_READY = False
+
+
+def _log_swanlab(step: int, *, rows: list[dict], tokens: int, metrics: dict, timings: dict) -> None:
+    global _SWANLAB_READY
+    import os
+    project = os.environ.get("REWIND_SWANLAB_PROJECT")
+    if not project:
+        return
+    try:
+        import swanlab
+        if not _SWANLAB_READY:
+            swanlab.init(project=project, experiment_name=os.environ.get("REWIND_SWANLAB_EXP_NAME"))
+            _SWANLAB_READY = True
+        rewards = [float(r["reward"]) for r in rows if "reward" in r and r["reward"] is not None]
+        payload = {
+            "train/rows": len(rows),
+            "train/tokens": tokens,
+            "train/groups": len({r.get("group_id") for r in rows}),
+            **timings,
+        }
+        if rewards:
+            payload["train/reward_mean"] = sum(rewards) / len(rewards)
+        for k, v in metrics.items():
+            if isinstance(v, (int, float)) and isfinite(v):
+                payload[k] = float(v)
+        swanlab.log(payload, step=step)
+    except Exception as exc:  # noqa: BLE001 - never crash training on telemetry error
+        print(f"SwanLab log warning at step {step}: {exc}", flush=True)

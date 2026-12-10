@@ -162,3 +162,40 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Operational requirements locked for full RL: pass `--max-tokens 49152 --set actor_rollout_ref.rollout.prompt_length=32768 --set actor_rollout_ref.rollout.response_length=16384` (prevents veRL's default `512`-token truncation of Qwen3.5 thinking turns) and `--set trainer.max_actor_ckpt_to_keep=1` (`a800:/data` has ~220 GB free).
 - **Next step**:
   - Batch step-label & validate 60–80 seed tasks from `a3:/root/hejingyu/datasets/litecoder-staged-fast`, export `prepared_tasks.jsonl` + frozen `holdout.json`, and launch full RL training on 8× A800 + `a3`.
+
+---
+
+## 2026-12-10 23:18 — Gemini (Dual-host `a3+a2` 64-slot pooling, 94-task seed pool, & Live `REWIND+Bottleneck` Step 1 timing breakdown)
+- **What changed**:
+  - `autoenvscaling/rewind/remote_runner.py` + `train.py` (`ec7dec5`): added `RemoteHarborRunner` + `MultiHostRunner` (`concurrency.remote_workers`) to pool `a3` (32 slots) + `a2` (32 slots, dedicated 724 GB SSD `/dev/sdf1 -> /root/hejingyu`, `rewind-net` `172.20.0.1`) into **64 concurrent Docker slots**. Verified live dual-host execution (`29.0s`, `rewards=[1.0, 1.0]`).
+  - `autoenvscaling/rewind/training/train.py`, `miles/bridge.py`, `verl/bridge.py` (`ec1eeb8` + current): wired `harness.solver_timeout_s` and `[selfplay]`/`[calibration]` TOML overrides into `Settings`; raised `VerlBridgeTrainer` update-receipt timeout `1800s -> 3600s`.
+  - `autoenvscaling/training/verl/worker.py`: added optional SwanLab step logger triggered via `REWIND_SWANLAB_PROJECT` / `REWIND_SWANLAB_EXP_NAME` (renamed from `SWANLAB_PROJECT` to avoid SwanLab 0.10.7's internal env-settings parser conflict).
+- **Paper-grade Seed Pool Expansion (`a3:/root/hejingyu/datasets/rewind-seed-pool/manifests/`)**:
+  - Step-labeled 340 LiteCoder tasks (`litecoder-staged-fast` 120 + `litecoder-terminal-rl-v2` 220; stripped redundant OpenHands/uv/nvm Dockerfile boilerplate, `paraliine/*` `docker_image` lines, and `test.sh` `curl` installs so every task builds locally from `litecoder-base:latest`), then ran 64-slot dual-host `validated_3x` (`reference 1x + empty < 0.5 + 3x stability = [1,1,1]`) + strict Harbor `TaskConfig` validation.
+  - Exported **94 clean tasks**: `prepared_tasks.jsonl` = **73 train tasks** (removed `mini-vm-debug` whose Debian `tests/Dockerfile` hung on `deb.debian.org`), `holdout.json` = **20 frozen holdout tasks** (zero overlap, SHA `25ed0479dfee`, `steps_min=2 / median=5 / max=10`).
+- **Live `REWIND + Bottleneck` Production Run (`a800` 4× A800 GPUs 4–7 `Qwen3.5-9B` + `a3+a2` 64 Docker slots, `a3:/root/hejingyu/runs/rewind-bottleneck-v1/`)**:
+  - **73-task initial calibration (~87 min on 64 slots, `solver_timeout_s=600`, thinking enabled)**:
+    - `admitted = 33 / 73` (`would_b1 = 26`, **`rewind_rescued_k>0 = 7 / 25 = 28.0%`** of B1-failed hard tasks, expanding the active pool by **+26.9%** over B1).
+    - Rejects: `too_easy = 22`, `unrecoverable = 17`, `zero_variance = 1`.
+    - All 7 REWIND-rescued tasks (`p0 = 0.000` under B1):
+      - `containerize-legacy-php-lamp` (`k*=3`, probes `[(0, 0.0), (2, 0.0), (3, 0.25)]`)
+      - `stickynotes-k8s-three-tier` (`k*=1`, probes `[(0, 0.0), (1, 0.5)]`)
+      - `build-lldb-python-scripts` (`k*=4`, probes `[(0, 0.0), (1, 0.0), (3, 0.0), (4, 0.25)]`)
+      - `embedded-rust-build-setup` (`k*=2`, probes `[(0, 0.0), (1, 0.0), (2, 0.375)]`)
+      - `ssh-mfa-google-authenticator` (`k*=1`, probes `[(0, 0.0), (1, 0.5)]`)
+      - `crack-zip-password-recovery` (`k*=1`, probes `[(0, 0.0), (1, 0.25)]`)
+      - `setup-squid-proxy-restrictions` (`k*=3`, probes `[(0, 0.0), (2, 0.0), (3, 0.375)]`)
+  - **Step 1 full-batch empirical breakdown (`16 groups × 8 rollouts = 128 rows`, `mean_reward = 0.430`, `2,174,443 tokens` total, 4× A800)**:
+    - **Rollout phase (`a3+a2` 64 slots)**: **~14 min** (2 waves).
+    - **Trajectory length distribution (`batch_000000.jsonl`, 7.6 MB)**: `messages_count`: `min=3, p50=55, p90=133, max=232`; `chars_per_row`: `min=3,660, p50=54,802, p90=109,583, max=229,370` (avg **~17,000 tokens/row** with thinking enabled; **62× min-to-max spread**).
+    - **4× A800 FSDP2 update phase (`use_remove_padding=False`, `ppo_micro_batch_size_per_gpu=1`, `max_tokens=49152`)**:
+      - `prepare_s = 10.15s`
+      - `log_prob_s = 239.15s` (**4.0 min**)
+      - `actor_s = 2648.16s` (**44.1 min** — dominant bottleneck due to 2.17M tokens + no `use_remove_padding` + first `torch.compile`)
+      - `checkpoint_s = 36.96s` (`106 GB` `global_step_1` on NVMe; `/data` now 77 GB free)
+      - `publish_s = 4.48s`
+      - `confirmed_update_000000.jsonl` written cleanly; `a3` controller timed out at the old `1800s` limit; all 4× A800 GPUs released cleanly (`0 MiB`).
+- **Key Bottleneck Analysis & Next Levers (for Claude review)**:
+  - Rollout is NO LONGER the main bottleneck on 64 dual-host slots (`14 min` for 128 rollouts; `~7 min` for `8×8 = 64` rollouts).
+  - The actual Step 1 bottleneck was **`actor_s = 44.1 min`** driven by (1) `2.17M` tokens/step from `16×8` × ~17k-token thinking trajectories and (2) `use_remove_padding=False` padding every row up to the longest trajectory in the batch (62× length variance).
+  - Recommended combined levers to bring total step time from **~63 min → ~4–12 min** without leaving Terminal-Bench: (a) `actor_rollout_ref.model.use_remove_padding=True`, (b) `solver_envs_per_batch=8` (`8×8 = 64` rows/step, matching Proposition 1), (c) cap/disable thinking or lower `--max-tokens` (`8192–16384`) to cut avg trajectory length from 17k → 4k–6k, and (d) resume from existing `calibration.jsonl` + `global_step_1` after deciding the exact shared protocol across all 3 arms.
