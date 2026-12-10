@@ -56,8 +56,10 @@ def discard_partial_line(path: Path) -> None:
 
 
 class BottleneckManager:
-    def __init__(self, config: BottleneckConfig, pool, *, mode: str, events_path: Path):
+    def __init__(self, config: BottleneckConfig, pool, *, mode: str, events_path: Path,
+                 assignment_builder=None):
         self.cfg, self.pool, self.mode = config, pool, mode
+        self.assignment_builder = _assignment if assignment_builder is None else assignment_builder
         self.events_path = events_path
         self.records: dict[str, BottleneckRecord] = {}
         self.original_weights: dict[str, float] = {}
@@ -193,7 +195,7 @@ class BottleneckManager:
                 record.status = "generating"
                 self._write("generation_started", record=record)
             task = self.pool.task(self.pool.entries[record.task_id])
-            assignments.append(_assignment(record, safe_name(task.task_id)))
+            assignments.append(self.assignment_builder(record, safe_name(task.task_id)))
         return assignments
 
     def on_exercise_result(self, bottleneck_id: str, task_id: str | None, admitted: bool, *,

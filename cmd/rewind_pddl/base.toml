@@ -1,0 +1,36 @@
+mode = "rewind"
+seed = 0
+domains = ["sokoban", "floortile", "childsnack", "spanner", "blocksworld"]
+pool_capacity = 128
+total_steps = 200
+envs_per_batch = 8
+group_size = 8
+max_envs_tried = 24
+generation_interval = 16
+review_interval = 16
+stale_groups = 6
+
+[episode]
+max_actions_per_turn = 1
+budget_factor = 2.0
+max_tokens_per_turn = 2048
+temperature = 1.0
+deadend_check = true
+deadend_check_every = 3
+obfuscate = false
+thinking = true
+
+[proposer]
+model = ""
+max_revisions = 1
+solve_timeout_s = 60
+plan_len_min = 5
+plan_len_max = 80
+
+[staircase]
+
+[bottleneck]
+enabled = false
+
+[budget]
+gpu_hours_total = 0
