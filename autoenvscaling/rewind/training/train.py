@@ -458,6 +458,7 @@ async def run(args, config):
         allow_commit_change=getattr(args, "allow_commit_change", False),
     )
     concurrency = config.get("concurrency", {}).get("trials", 8)
+    remote_workers = config.get("concurrency", {}).get("remote_workers") or []
     backend = (
         offline_harbor(args.out / "jobs", concurrency)
         if offline
@@ -466,7 +467,16 @@ async def run(args, config):
                          max_concurrent=concurrency, environment_import_path=DOCKER_ENVIRONMENT)
         )
     )
-    runner = BoundedRunner(backend, concurrency)
+    if remote_workers and not offline:
+        from autoenvscaling.rewind.remote_runner import MultiHostRunner, RemoteHarborRunner
+        host_runners = [(backend, concurrency)]
+        for worker_cfg in remote_workers:
+            w_slots = int(worker_cfg.get("slots", concurrency))
+            host_runners.append((RemoteHarborRunner(worker_cfg["url"], args.out / "jobs"), w_slots))
+        runner = MultiHostRunner(host_runners)
+        concurrency = runner.concurrency
+    else:
+        runner = BoundedRunner(backend, concurrency)
     if args.collect_sft:
         teacher = configure_solver(SolverEndpoint.from_env(), neutral=neutral)
         count = await collect_sft([HarborTask(Path(task.task_dir)) for task in tasks], teacher,
