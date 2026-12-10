@@ -9,7 +9,6 @@ import os
 import shlex
 import shutil
 from collections.abc import Mapping
-from contextlib import nullcontext
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,7 +18,6 @@ from autoenvscaling.pipeline import (
     GenerationPipeline,
     build_workspace,
     proposer_reward,
-    reviewer_spec,
     revision_feedback,
     should_revise,
 )
@@ -27,7 +25,6 @@ from autoenvscaling.proposer import workspace as ws
 from autoenvscaling.proposer.episode import EpisodeRunner, seal_script
 from autoenvscaling.results import (
     CONTAMINATION,
-    RUBRIC,
     CalibrationReport,
     CheckResult,
     ValidationReport,
@@ -370,7 +367,7 @@ class SharedEpisodeRunner(EpisodeRunner):
         await self._control(sandbox, seal_script(self.layout), "seal bottleneck materials")
 
     def prompt_options(self):
-        return {"rewind_admission": self.rewind_admission}
+        return {"rewind_admission": self.rewind_admission, "rubric_review": False}
 
     async def _read_skills(self, sandbox):
         skills = dict(await super()._read_skills(sandbox))
@@ -379,6 +376,16 @@ class SharedEpisodeRunner(EpisodeRunner):
             max_turns=self.proposer_cfg.max_turns,
             allowed_base_images=self.proposer_cfg.allowed_base_images,
         )
+        if "auto_env_scaling" in skills:
+            # The prebuilt proposer image can still contain the original host-review instructions.
+            skills["auto_env_scaling"] = skills["auto_env_scaling"].replace(
+                "- **Consistent**: the host reviews the task against the Terminal-Bench rubric (`harbor check`),\n"
+                "  for example whether the tests match the instruction and whether they can be passed without\n"
+                "  solving the task. Do not leak the answer in the instruction or the image.",
+                "- **Consistent**: the tests match the instruction and require solving the task. Do not\n"
+                "  leak the answer in the instruction or the image.",
+            ).replace("checks reference/empty execution, not the full rubric.",
+                      "checks reference/empty execution.")
         return list(skills.items())
 
 
@@ -513,7 +520,6 @@ def generation_factory(
 
     def factory(proposer, endpoint):
         endpoint = configure_solver(endpoint, neutral=neutral)
-        reviewer = reviewer_spec(settings, proposer)
         staged = {}
         validation_locks: dict[str, asyncio.Lock] = {}
         trial_slots = runner.trial_slots if isinstance(runner, BoundedRunner) else None
@@ -542,12 +548,11 @@ def generation_factory(
                     pass
             costs = {
                 "propose": float(traj.usage.get("cost_usd") or 0),
-                "validate": sum(float(c.data.get("cost_usd") or 0)
-                                for c in validation.checks) if validation else 0,
+                "validate": 0.0,
                 "calibrate": result.api_cost_usd if result else 0,
             }
             if bottleneck_id is not None:
-                traj.usage["bottleneck_check_cost_usd"] = costs["validate"] + costs["calibrate"]
+                traj.usage["bottleneck_check_cost_usd"] = costs["calibrate"]
                 if result is not None and result.admitted:
                     append_jsonl(generated_path, {
                         "entry_id": traj.task_digest, "task": parsed.model_dump(),
@@ -645,24 +650,17 @@ def generation_factory(
                 return ValidationReport(original.task_id, [
                     CheckResult("rewind_shared_validation", False, "Oracle admission or stability failed")
                 ])
-            async with trial_slots if trial_slots is not None else nullcontext():
-                with bridge.ledger.measure("validate"):
-                    report = await validate(task, settings, checks=(CONTAMINATION, RUBRIC),
-                                            reviewer=reviewer)
+            with bridge.ledger.measure("validate"):
+                report = await validate(task, settings, checks=(CONTAMINATION,))
             assignment = task_assignments.get(original.path)
-            if assignment is not None and assignment.direction == "bottleneck":
-                cost = sum(float(check.data.get("cost_usd") or 0) for check in report.checks)
-                if cost:
-                    bridge.ledger.record(BudgetEvent(timestamp=time(), exp_name=bridge.ledger.exp_name,
-                                                     phase="validate", api_cost_usd=cost))
-                if report.passed:
-                    if key == assignment.parent_task_id:
-                        report.checks.append(CheckResult("rewind_bottleneck_not_copy", False,
-                                                         "The submitted task is identical to its parent"))
-                    else:
-                        report.checks.append(await _check_not_copy(
-                            task, bridge.tasks[assignment.parent_task_id], assignment, runner, bridge.ledger,
-                        ))
+            if report.passed and assignment is not None and assignment.direction == "bottleneck":
+                if key == assignment.parent_task_id:
+                    report.checks.append(CheckResult("rewind_bottleneck_not_copy", False,
+                                                     "The submitted task is identical to its parent"))
+                else:
+                    report.checks.append(await _check_not_copy(
+                        task, bridge.tasks[assignment.parent_task_id], assignment, runner, bridge.ledger,
+                    ))
             staged[original.path] = task, parsed
             return report
 

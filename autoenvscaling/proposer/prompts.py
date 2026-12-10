@@ -58,7 +58,7 @@ def order_skills(skills: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
 
 def episode_instruction(assignment: Assignment, settings: Settings, *,
                         web_tools: bool = True, solver_tool: bool = True,
-                        rewind_admission: bool = False) -> str:
+                        rewind_admission: bool = False, rubric_review: bool = True) -> str:
     val, cal = settings.validation, settings.calibration
     hours = settings.sandbox.proposer_timeout_s / 3600
     tools = [
@@ -75,9 +75,15 @@ def episode_instruction(assignment: Assignment, settings: Settings, *,
         tools.append(
             '- `web_search "<query>"` and `web_fetch <url>`: search the web for real problems, '
             "documentation and data, then read the pages you rely on. Benchmark pages are blocked.")
-    tools.append("- The `harbor` CLI (`harbor task init`, `harbor run`, `harbor check`) and a "
+    review_tool = ", `harbor check`" if rubric_review else ""
+    tools.append(f"- The `harbor` CLI (`harbor task init`, `harbor run`{review_tool}) and a "
                  "normal Linux shell.")
     tool_text = "\n".join(tools)
+    review_check = (
+        "; and the task passes\n"
+        "Harbor's task review (`harbor check`) against the Terminal-Bench rubric, which asks, for example,\n"
+        "whether the tests match the instruction and whether they can be passed without solving the task"
+    ) if rubric_review else ""
     calibration = f"""Calibration: the current solver attempts the environment several times. It is kept only if the
 mean reward is between {cal.band_low:g} and {cal.band_high:g} and the rewards vary across attempts
 (standard deviation at least {cal.min_reward_std:g}), so the solver sometimes solves it and
@@ -125,9 +131,7 @@ episode has a budget of {hours:g} hours.
 
 Validation: the environment builds; the reference solution receives full reward (at least
 {val.reference_min_reward:g}); an empty solution receives less than {val.empty_max_reward:g}; no
-instruction shares a {val.ngram_n}-gram with a held-out benchmark task; and the task passes
-Harbor's task review (`harbor check`) against the Terminal-Bench rubric, which asks, for example,
-whether the tests match the instruction and whether they can be passed without solving the task.
+instruction shares a {val.ngram_n}-gram with a held-out benchmark task{review_check}.
 
 {calibration}
 
@@ -174,7 +178,8 @@ def revision_section(feedback: str, revision: int, max_revisions: int,
 def build_prompt(assignment: Assignment, *, skills: Sequence[tuple[str, str]],
                  settings: Settings, feedback: str | None = None, revision: int = 0,
                  previous_task: str | None = None, web_tools: bool = True,
-                 solver_tool: bool = True, rewind_admission: bool = False) -> str:
+                 solver_tool: bool = True, rewind_admission: bool = False,
+                 rubric_review: bool = True) -> str:
     """The full prompt: skills first, then the episode instruction, then any host feedback.
 
     The result always starts with a Markdown heading, never with ``-``, because it is passed to
@@ -182,7 +187,8 @@ def build_prompt(assignment: Assignment, *, skills: Sequence[tuple[str, str]],
     """
     parts = [_skill_section(name, text) for name, text in order_skills(skills)]
     parts.append(episode_instruction(assignment, settings, web_tools=web_tools,
-                                     solver_tool=solver_tool, rewind_admission=rewind_admission))
+                                     solver_tool=solver_tool, rewind_admission=rewind_admission,
+                                     rubric_review=rubric_review))
     if feedback:
         parts.append(revision_section(feedback, revision or 1, settings.calibration.max_revisions,
                                       previous_task))

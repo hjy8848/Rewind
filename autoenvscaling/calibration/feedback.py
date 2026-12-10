@@ -12,8 +12,16 @@ The wording follows the old host's revision prompt and feedback templates
 from __future__ import annotations
 
 from autoenvscaling.config import Settings
-from autoenvscaling.results import (BUILD, CONTAMINATION, EMPTY, REFERENCE, RUBRIC,
-                                    CalibrationReport, CheckResult, ValidationReport)
+from autoenvscaling.results import (
+    BUILD,
+    CONTAMINATION,
+    EMPTY,
+    REFERENCE,
+    RUBRIC,
+    CalibrationReport,
+    CheckResult,
+    ValidationReport,
+)
 
 LOG_CHARS = 3_000
 
@@ -47,8 +55,7 @@ def revision_feedback(validation: ValidationReport,
     else:
         body = _calibration_feedback(calibration)
     return (f"{body}\n\nRevise the environment to fix this and submit it again. The revised "
-            "environment repeats every check: build, reference solution, empty solution, "
-            "contamination, rubric review, and calibration against the current solver.")
+            "environment repeats every check before calibration against the current solver.")
 
 
 def _validation_feedback(report: ValidationReport) -> str:

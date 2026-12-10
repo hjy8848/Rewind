@@ -716,9 +716,9 @@ async def test_generation_round_resumes_completed_episode_and_admits_only_calibr
         return parse_task(task).model_copy(update={"startable_k": [0, 1], "sliceable": True,
                                                   "prefix_empty_scores": {1: 0.2}})
 
-    async def validate(task, settings, *, checks, reviewer):
+    async def validate(task, settings, *, checks):
         check_order.append((task.task_id, checks))
-        return ValidationReport(task.task_id, [CheckResult("rubric_review", True, data={"cost_usd": 0.2})])
+        return ValidationReport(task.task_id, [CheckResult("contamination", True)])
 
     async def different(task, *args):
         check_order.append((task.task_id, "segment"))
@@ -756,15 +756,15 @@ async def test_generation_round_resumes_completed_episode_and_admits_only_calibr
     assert await loop_for(bridge, manager).generate(endpoint, 7, train=False) == []
     assert calls == [0, 1, 1]
     assert check_order == [
-        ("variant", "oracle"), ("variant", ("contamination", "rubric_review")),
+        ("variant", "oracle"), ("variant", ("contamination",)),
         ("variant", "segment"), ("variant", "calibrate"),
-        ("duplicate", "oracle"), ("duplicate", ("contamination", "rubric_review")),
+        ("duplicate", "oracle"), ("duplicate", ("contamination",)),
     ]
     record = manager.records[bid]
     assert record.status == "training" and record.exercise_task_ids == [variant.digest()]
-    assert record.api_cost_usd == pytest.approx(0.9)
+    assert record.api_cost_usd == pytest.approx(0.5)
     assert bridge.ledger.totals(phase="propose").rollouts == 2
-    assert bridge.ledger.totals(phase="validate").api_cost_usd == pytest.approx(0.4)
+    assert bridge.ledger.totals(phase="validate").api_cost_usd == 0
     child = bridge.pool.staircase[variant.digest()]
     assert child.k_star == 1 and child.depth == 1 and child.parent_bottleneck_id == bid
     assert bridge.pool.entries[variant.digest()].status == ACTIVE

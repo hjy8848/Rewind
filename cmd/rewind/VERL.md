@@ -61,9 +61,13 @@ Use `--trainer-backend verl` for all three arms on Ascend. For a3, set
 `concurrency.trials = 24` in the shared base config under the corresponding
 TOML sections, or use `--trial-slots 24` as shown above. Use 32 only if that
 many Harbor slots are allocated. The limit
-applies to solver, Oracle, proposer child trials and rubric jobs. Authoring
+applies to solver, Oracle, and proposer child trials. Authoring
 containers have a separate chain limit. Simple Dockerfile tasks reuse their
 built image within a worker and still get a fresh container per trial.
+
+B1, REWIND and Bottleneck use the same execution, Oracle stability, and
+contamination checks before solver calibration. Bottleneck exercises also run
+the parent-segment copy check. The pre-training held-out set stays frozen.
 
 Set `--out` for the worker to an appropriately sized fast checkpoint volume.
 The optional `--token-budget` limits aggregate tokens per update. Without it,

@@ -181,6 +181,7 @@ async def test_generated_audit_includes_rewind_only_and_unmeasured_tasks(tmp_pat
     script = "# STEP 1\ntouch a\n# STEP 2\ntouch b\n# STEP 3\ntouch c\n"
     admitted = _make_task(tmp_path, "admitted", "Admitted task", script)
     frozen = _make_task(tmp_path, "frozen", "Frozen task", script)
+    contaminated = _make_task(tmp_path, "contaminated", "Overlaps a held-out task", script)
     ledger = BudgetLedger(tmp_path / "ledger.jsonl", "audit", 1)
     added = []
     bridge = SimpleNamespace(
@@ -191,8 +192,9 @@ async def test_generated_audit_includes_rewind_only_and_unmeasured_tasks(tmp_pat
     async def verify(task, *args, **kwargs):
         return parse_task(task).model_copy(update={"prefix_empty_scores": {1: 0.0}})
 
-    async def review(task, *args, **kwargs):
-        return ValidationReport(task.task_id, [CheckResult("rubric", True, data={"cost_usd": 0.2})])
+    async def check_contamination(task, settings, *, checks):
+        assert checks == ("contamination",)
+        return ValidationReport(task.task_id, [CheckResult("contamination", task != contaminated)])
 
     async def calibrate(task, *args, **kwargs):
         return CalibrationResult(
@@ -206,14 +208,14 @@ async def test_generated_audit_includes_rewind_only_and_unmeasured_tasks(tmp_pat
         )
 
     monkeypatch.setattr(generation, "validate_task", verify)
-    monkeypatch.setattr(generation, "validate", review)
+    monkeypatch.setattr(generation, "validate", check_contamination)
     monkeypatch.setattr(generation, "calibrate", calibrate)
     pipeline = generation.generation_factory(
         settings=settings, bridge=bridge, runner=None, out=tmp_path, neutral=False,
         base_turns=40, held_out={"frozen"}, concurrency=1,
     )(ProposerSpec("pi", "test", base_url="http://unused.test/v1"),
       SolverEndpoint("http://unused.test/v1", "solver"))
-    for task in (admitted, frozen):
+    for task in (admitted, frozen, contaminated):
         await pipeline.score(ProposerTrajectory(
             task.task_id, Assignment("a", "parent", 0.5), "test", "pi",
             task_dir=str(task.path), usage={"cost_usd": 0.1},
@@ -221,12 +223,13 @@ async def test_generated_audit_includes_rewind_only_and_unmeasured_tasks(tmp_pat
 
     assert added == [admitted.digest()]
     audit = tmp_path / "generated_task_audit.jsonl"
-    row, skipped = [json.loads(line) for line in audit.read_text().splitlines()]
+    row, skipped, rejected = [json.loads(line) for line in audit.read_text().splitlines()]
     assert (row["would_b1_admit"], row["k_star"], row["oracle_steps"]) == (False, 1, 3)
-    assert row["api_cost_usd"] == pytest.approx(0.6)
+    assert row["api_cost_usd"] == pytest.approx(0.4)
     assert skipped["would_b1_admit"] is None and skipped["k_star"] is None
+    assert rejected["validation_passed"] is False and rejected["admitted"] is None
     report = summarize([audit])["rewind"]
-    assert report["generated"] == 2 and report["b1_measured"] == 1
+    assert report["generated"] == 3 and report["b1_measured"] == 1
     assert report["admitted"] == 1 and report["would_b1_admit"] == 0
 
 
@@ -243,6 +246,29 @@ def test_base_config_disables_persist_state_and_prompt_omits_step_count():
     assert "3–10" not in prompt
     assert "3-10" not in prompt
     assert "# STEP N: title" in prompt
+
+
+@pytest.mark.parametrize("rewind_admission", [False, True])
+async def test_generated_authoring_prompt_omits_rubric(rewind_admission):
+    from autoenvscaling.calibration.feedback import revision_feedback
+    from autoenvscaling.proposer.prompts import build_prompt
+    from autoenvscaling.results import CONTAMINATION, CheckResult, ValidationReport
+    from autoenvscaling.rewind.training.generation import SharedEpisodeRunner
+
+    class Sandbox:
+        async def read_file(self, path):
+            if Path(path).parent.name == "auto_env_scaling":
+                return Path("skills/auto_env_scaling/SKILL.md").read_bytes()
+            return b"Build a Harbor task."
+
+    settings = Settings()
+    runner = SharedEpisodeRunner(settings, backend=object(), rewind_admission=rewind_admission)
+    feedback = revision_feedback(ValidationReport("t", [CheckResult(CONTAMINATION, False)]))
+    prompt = build_prompt(Assignment("a", "parent", 0.5), settings=settings,
+                          skills=await runner._read_skills(Sandbox()), feedback=feedback,
+                          **runner.prompt_options())
+    assert "rubric" not in prompt and "harbor check" not in prompt
+    assert "13-gram" in prompt and "empty solution" in prompt
 
 
 async def test_rewind_pipeline_skips_save_and_restore_persistent(tmp_path, monkeypatch):
