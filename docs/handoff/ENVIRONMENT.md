@@ -41,6 +41,7 @@ Shared operational notes across agents. **Never commit API keys or secrets here.
 - **RSI checkout**: `/Users/spring/RSI/Rewind` can reuse the Python 3.12 environment above. Set `PYTHONPATH` to the RSI checkout and put the existing `.venv/bin` on `PATH` so test subprocesses also use Python 3.12 and its installed tools.
 - **GitHub access**: On 2026-12-09, local port `65533` refused connections. Clash Verge's active HTTP mixed proxy at `127.0.0.1:7897` reached GitHub. Check the active port before reuse.
 - **Local Docker smoke**: Colima's ARM64 Docker runtime ran the cached `python:3.11-slim` image and staged the bottleneck materials. The proposer image in `ghcr.io/msr-orchard` denied the manifest request. A direct API call with `dashscope/qwen3.5-35b-a3b` provided the candidate for the isolated Docker check.
+- **Local Harbor Compose smoke (2026-12-10)**: The macOS Docker CLI had no Compose plugin. Colima's VM had Compose v5.1.4, which ran the Harbor smoke against shared host paths. Two jobs for the same Dockerfile completed four isolated trials with one build.
 - **Rewind Viewer frontend**: Vite 6 CLI hangs on Node v26.8.2 when loading config files. Always build via `node viewer/scripts/build.mjs` (programmatic `build({ configFile: false, ... })`, ~1.8s).
 - **Secrets**: `~/.config/rewind/litellm.env` and `/Users/spring/Desktop/compound/Rewind/.env` (both `chmod 600`, gitignored).
 

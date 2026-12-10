@@ -135,3 +135,11 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - **Verification**: `ruff check` clean; `pytest -q tests/test_rewind*.py` passed (`145 passed`).
 - **Next step**:
   - Sync to `a3` and re-run Test A on the 5 `k=0 < 0.25` tasks to verify real `k*>0` REWIND split rescues, then run live Test B (bottleneck-driven generation).
+
+---
+
+## 2026-12-10 — Codex, rewind-phase-2-3
+
+- `f7b5da6` adds the vLLM replica router and veRL worker failure reporting, and removes the default aggregate token cap. Harbor shares a limit across individual trials and reuses builds for simple Dockerfile tasks. REWIND restores validated starts and can recover first-group calibration samples for the same policy version.
+- Full pytest passed with 485 tests and 19 skips. The local Docker smoke scored four trials across two Harbor jobs with one Compose build. Simulated veRL tests exercised eight streaming replica endpoints and a 256-trajectory batch.
+- Next step: on the allocated 8×910B and a3, follow `cmd/rewind/VERL.md` to run one full vLLM/FSDP2 update with 24 Harbor trial slots. Confirm receipt and checkpoint recovery, then record Docker setup and checkpoint timings before launching the three-arm comparison.
