@@ -28,7 +28,13 @@ from autoenvscaling.rewind.oracle.step_refactor import (
 )
 from autoenvscaling.rewind.oracle.validator import validate_task
 from autoenvscaling.rewind.reporting.stopgo_report import write_reports
-from autoenvscaling.rewind.runner import BoundedRunner, RewindRunner, offline_harbor, split_scripts
+from autoenvscaling.rewind.runner import (
+    DOCKER_ENVIRONMENT,
+    BoundedRunner,
+    RewindRunner,
+    offline_harbor,
+    split_scripts,
+)
 from autoenvscaling.rewind.runtime import (
     append_jsonl,
     load_jsonl_rows,
@@ -202,7 +208,7 @@ async def sweep(args, solver_port: int | None = None, proposer_port: int | None 
     if offline:
         if solver_port is None or proposer_port is None:
             raise RuntimeError("apptainer sweep requires loopback model proxy ports")
-        base_runner = offline_harbor(args.out / "jobs", 1)
+        base_runner = offline_harbor(args.out / "jobs", args.concurrency)
         solver = SolverEndpoint(base_url=f"http://127.0.0.1:{solver_port}/v1",
                                 api_key_env="REWIND_LOOPBACK_KEY", model=args.solver_model,
                                 install_hosts=(), timeout_sec=args.solver_timeout)
@@ -210,7 +216,8 @@ async def sweep(args, solver_port: int | None = None, proposer_port: int | None 
                                          args.proposer_model.removeprefix("openai/"), None, ledger)
     else:
         base_runner = HarborRunner(args.out / "jobs", env_type="docker",
-                                   max_concurrent=args.concurrency)
+                                   max_concurrent=args.concurrency,
+                                   environment_import_path=DOCKER_ENVIRONMENT)
         solver_key_env = _api_key_env("SOLVER")
         proposer_key = os.environ.get(_api_key_env("PROPOSER"))
         solver = SolverEndpoint(

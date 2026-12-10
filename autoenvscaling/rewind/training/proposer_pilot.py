@@ -19,7 +19,12 @@ from autoenvscaling.rewind.evaluation.heldout_runner import (
     load_holdout,
 )
 from autoenvscaling.rewind.ledger import BudgetLedger
-from autoenvscaling.rewind.runner import BoundedRunner, DockerPublicNetworkRunner, offline_harbor
+from autoenvscaling.rewind.runner import (
+    DOCKER_ENVIRONMENT,
+    BoundedRunner,
+    DockerPublicNetworkRunner,
+    offline_harbor,
+)
 from autoenvscaling.rewind.training.generation import (
     ProposerStreamlineConfig,
     generation_factory,
@@ -171,11 +176,11 @@ async def run_pilot(args) -> dict:
     concurrency = int(config.get("concurrency", {}).get("trials") or args.concurrency)
     offline = settings.sandbox.harbor_env == "singularity"
     backend = (
-        offline_harbor(args.out / "jobs", 1)
+        offline_harbor(args.out / "jobs", concurrency)
         if offline
         else DockerPublicNetworkRunner(
             HarborRunner(args.out / "jobs", env_type=settings.sandbox.harbor_env,
-                         max_concurrent=concurrency)
+                         max_concurrent=concurrency, environment_import_path=DOCKER_ENVIRONMENT)
         )
     )
     runner = BoundedRunner(backend, concurrency)

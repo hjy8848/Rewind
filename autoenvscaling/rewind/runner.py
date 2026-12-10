@@ -8,6 +8,8 @@ from autoenvscaling.rewind.agents.prefix_pi import encode_script
 from autoenvscaling.rewind.schemas import ParsedTask
 from autoenvscaling.validation.harbor_runner import AgentSpec, HarborRunner, TrialRunner
 
+DOCKER_ENVIRONMENT = "autoenvscaling.rewind.docker_environment:RewindDockerEnvironment"
+
 
 def split_scripts(task: ParsedTask, k: int) -> tuple[str, str]:
     if not 0 < k < task.n_steps:
@@ -53,10 +55,14 @@ class BoundedRunner:
             raise ValueError("concurrency must be positive")
         self.runner = runner
         self.concurrency = concurrency
+        backend = runner.runner if isinstance(runner, DockerPublicNetworkRunner) else runner
+        self.trial_slots = asyncio.Semaphore(concurrency) if isinstance(backend, HarborRunner) else None
         self._in_use = 0
         self._cond = asyncio.Condition()
 
     async def run(self, task_dir, agent, **kwargs):
+        if self.trial_slots is not None:
+            return await self.runner.run(task_dir, agent, trial_slots=self.trial_slots, **kwargs)
         need = min(max(1, int(kwargs.get("n_attempts", 1))), self.concurrency)
         async with self._cond:
             await self._cond.wait_for(lambda: self._in_use + need <= self.concurrency)

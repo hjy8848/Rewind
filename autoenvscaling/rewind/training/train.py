@@ -21,7 +21,12 @@ from autoenvscaling.rewind.evaluation.heldout_runner import (
 )
 from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind.oracle.validator import split_records_path
-from autoenvscaling.rewind.runner import BoundedRunner, DockerPublicNetworkRunner, offline_harbor
+from autoenvscaling.rewind.runner import (
+    DOCKER_ENVIRONMENT,
+    BoundedRunner,
+    DockerPublicNetworkRunner,
+    offline_harbor,
+)
 from autoenvscaling.rewind.runtime import (
     append_jsonl,
     load_jsonl_rows,
@@ -339,17 +344,17 @@ async def _calibrate_initial_pool(
     bridge: RolloutBridge,
     trainer,
 ) -> None:
-    previous = {
-        row["task_id"]: CalibrationResult.model_validate(row)
-        for row in load_jsonl_rows(results_path, allow_truncated_tail=True)
-    }
+    previous = {row["task_id"]: row for row in load_jsonl_rows(results_path, allow_truncated_tail=True)}
     gate = asyncio.Semaphore(concurrency)
     write_lock = asyncio.Lock()
 
     async def initialize(parsed: ParsedTask):
-        result = previous.get(parsed.task_id)
-        if result is not None:
-            return result, []
+        prior = previous.get(parsed.task_id)
+        if prior is not None:
+            group = prior.pop("first_group", [])
+            result = CalibrationResult.model_validate(prior)
+            return result, ([SolverTrajectory.from_dict(row) for row in group]
+                            if result.policy_version == bridge.policy_version() else [])
         task = HarborTask(Path(parsed.task_dir))
         captured = []
         async with gate:
@@ -363,7 +368,8 @@ async def _calibrate_initial_pool(
                 policy_version=bridge.policy_version(),
             )
             async with write_lock:
-                append_jsonl(results_path, result.to_json(), fsync=True)
+                append_jsonl(results_path, {**result.model_dump(),
+                                           "first_group": [asdict(trial) for trial in captured]}, fsync=True)
         return result, captured
 
     results_by_task = await asyncio.gather(
@@ -444,11 +450,11 @@ async def run(args, config):
     )
     concurrency = config.get("concurrency", {}).get("trials", 8)
     backend = (
-        offline_harbor(args.out / "jobs", 1)
+        offline_harbor(args.out / "jobs", concurrency)
         if offline
         else DockerPublicNetworkRunner(
             HarborRunner(args.out / "jobs", env_type=settings.sandbox.harbor_env,
-                         max_concurrent=concurrency)
+                         max_concurrent=concurrency, environment_import_path=DOCKER_ENVIRONMENT)
         )
     )
     runner = BoundedRunner(backend, concurrency)
@@ -565,6 +571,7 @@ def main(argv=None):
     cli.add_argument("--steps", type=int, default=288)
     cli.add_argument("--bridge-dir", type=Path, help="Shared control directory for the configured worker")
     cli.add_argument("--trainer-backend", choices=("verl", "miles"))
+    cli.add_argument("--trial-slots", type=int, help="Override concurrency.trials for this run")
     cli.add_argument("--public-base-url")
     cli.add_argument("--collect-sft", action="store_true")
     cli.add_argument("--teacher-attempts", type=int, default=4)
@@ -574,6 +581,8 @@ def main(argv=None):
     args = cli.parse_args(argv)
     if args.dry_run_steps is not None and args.dry_run_steps < 1:
         cli.error("dry-run-steps must be positive")
+    if args.trial_slots is not None and args.trial_slots < 1:
+        cli.error("trial-slots must be positive")
     try:
         config = load_training_config(args.base, args.config)
         if args.ablation:
@@ -585,6 +594,8 @@ def main(argv=None):
             config = overlay(config, overrides)
         if args.trainer_backend:
             config["trainer_backend"] = args.trainer_backend
+        if args.trial_slots is not None:
+            config.setdefault("concurrency", {})["trials"] = args.trial_slots
         return asyncio.run(run(args, config))
     except ValueError as error:
         cli.error(str(error))

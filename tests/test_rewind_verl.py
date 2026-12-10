@@ -2,11 +2,16 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from aiohttp import web
 
 from autoenvscaling.rewind.training.train import _build_trainer
+from autoenvscaling.training.batch_bridge import STOP_FILE
 from autoenvscaling.training.miles.bridge import batch_path, update_receipt_path
-from autoenvscaling.training.verl.bridge import VerlBridgeTrainer
+from autoenvscaling.training.verl import __main__ as verl_main
+from autoenvscaling.training.verl.bridge import WORKER_ERROR, VerlBridgeTrainer
+from autoenvscaling.training.verl.router import rollout_router
 from autoenvscaling.training.verl.worker import encode_row, run_updates, training_batch
 from autoenvscaling.trajectories.export import read_jsonl, write_jsonl_atomic
 
@@ -49,8 +54,10 @@ def test_chatml_mask_and_collective_padding():
         training_batch(tokenizer, [sample()], max_tokens=2, ranks=1)
 
 
-@pytest.mark.parametrize("failure", [None, "publication", "gradient"])
-def test_worker_confirms_only_after_update_checkpoint_and_publication(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize(("failure", "batch_size"), [(None, 256), ("publication", 1), ("gradient", 1)])
+def test_worker_confirms_only_after_update_checkpoint_and_publication(
+    tmp_path, monkeypatch, failure, batch_size,
+):
     order = []
 
     class Batch:
@@ -66,7 +73,9 @@ def test_worker_confirms_only_after_update_checkpoint_and_publication(tmp_path, 
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(tensor=lambda x, **kw: x, float32=0, long=0))
     monkeypatch.setitem(sys.modules, "verl", SimpleNamespace(DataProto=Batch))
     monkeypatch.setitem(sys.modules, "verl.utils.metric", SimpleNamespace(reduce_metrics=lambda metrics: metrics))
-    write_jsonl_atomic(batch_path(tmp_path, 0), [sample()])
+    row = sample()
+    row["messages"][2]["content"] = "observation " * 64
+    write_jsonl_atomic(batch_path(tmp_path, 0), [row] * batch_size)
     receipt = update_receipt_path(tmp_path, 0)
 
     def publish(step):
@@ -77,6 +86,8 @@ def test_worker_confirms_only_after_update_checkpoint_and_publication(tmp_path, 
 
     def update(batch):
         order.append("update")
+        if batch_size == 256:
+            assert sum(batch.meta_info["global_token_num"]) > 131072
         norm = float("nan") if failure == "gradient" else 1.0
         return SimpleNamespace(meta_info={"metrics": {"actor/grad_norm": norm}})
 
@@ -95,7 +106,7 @@ def test_worker_confirms_only_after_update_checkpoint_and_publication(tmp_path, 
             run_updates(trainer, tmp_path, model="qwen", max_tokens=1024, ranks=1, token_budget=1024)
         assert not receipt.exists()
     else:
-        run_updates(trainer, tmp_path, model="qwen", max_tokens=1024, ranks=1, token_budget=1024)
+        run_updates(trainer, tmp_path, model="qwen", max_tokens=1024, ranks=8)
         assert read_jsonl(receipt) == [{"update_index": 0, "step": 1, "group_ids": ["exercise"]}]
     expected = ["publish-0", "sleep", "update"]
     if failure != "gradient":
@@ -112,3 +123,63 @@ async def test_rewind_uses_model_advertised_by_verl_worker(tmp_path):
     write_ready(Path(tmp_path), 0, "http://worker:1234", model="Qwen/Qwen3.5-9B")
     handle = await trainer.acquire()
     assert handle.endpoint.model == "Qwen/Qwen3.5-9B"
+
+
+async def test_rollout_router_streams_from_every_replica():
+    runners = []
+    try:
+        async def completion(request):
+            return web.Response(text=f"data: {request.app[replica]}\n\n", content_type="text/event-stream")
+
+        replica = web.AppKey("replica", int)
+        addresses = []
+        for index in range(8):
+            app = web.Application()
+            app[replica] = index
+            app.router.add_post("/v1/chat/completions", completion)
+            runner = web.AppRunner(app)
+            runners.append(runner)
+            await runner.setup()
+            await web.TCPSite(runner, "127.0.0.1", 0).start()
+            addresses.append(f"127.0.0.1:{runner.addresses[0][1]}")
+
+        with rollout_router(addresses, "qwen", "127.0.0.1", None) as url:
+            async with httpx.AsyncClient(base_url=url, trust_env=False) as client:
+                models = await client.get("/v1/models")
+                assert models.json()["data"][0]["id"] == "qwen"
+                for index in (*range(8), 0):
+                    async with client.stream(
+                        "POST", "/v1/chat/completions", json={"model": "qwen"},
+                    ) as result:
+                        result.raise_for_status()
+                        assert result.headers["content-type"].startswith("text/event-stream")
+                        assert await result.aread() == f"data: {index}\n\n".encode()
+    finally:
+        for runner in runners:
+            await runner.cleanup()
+
+
+async def test_failed_verl_worker_interrupts_acquire_and_update_wait(tmp_path):
+    trainer = VerlBridgeTrainer(tmp_path)
+    write_jsonl_atomic(tmp_path / WORKER_ERROR, [{"error": "optimizer failed"}])
+    with pytest.raises(RuntimeError, match="optimizer failed"):
+        await trainer.acquire()
+    with pytest.raises(RuntimeError, match="optimizer failed"):
+        await trainer._wait_for_update(0)
+
+
+def test_verl_launch_records_failure_for_controller_after_restart(tmp_path, monkeypatch):
+    (tmp_path / STOP_FILE).touch()
+    write_jsonl_atomic(tmp_path / WORKER_ERROR, [{"error": "previous worker failed"}])
+
+    def fail(args):
+        assert not (tmp_path / STOP_FILE).exists()
+        assert not (tmp_path / WORKER_ERROR).exists()
+        assert (args.rollout, args.rollout_tp) == ("vllm", 1)
+        raise RuntimeError("worker initialization failed")
+
+    monkeypatch.setattr(verl_main, "launch", fail)
+    with pytest.raises(RuntimeError, match="worker initialization failed"):
+        verl_main.main(["--bridge-dir", str(tmp_path), "--out", str(tmp_path),
+                        "--model", "qwen", "--steps", "1", "--devices", "8"])
+    assert read_jsonl(tmp_path / WORKER_ERROR) == [{"error": "RuntimeError: worker initialization failed"}]

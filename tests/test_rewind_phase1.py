@@ -598,6 +598,48 @@ async def test_lazy_split_validation_and_ascending_early_stop_coarse_grid(tmp_pa
     assert len(captured) == 8 and all(t.turns for t in captured)
 
 
+async def test_lazy_rewind_resume_restores_split_and_same_policy_group(tmp_path):
+    from dataclasses import asdict
+    from random import Random
+
+    from autoenvscaling.rewind.runtime import append_jsonl
+    from autoenvscaling.rewind.schemas import CalibrationResult
+    from autoenvscaling.rewind.training.rollout_fn import RewindPool, RolloutBridge
+    from autoenvscaling.rewind.training.staircase_pool import StaircaseTaskPool
+    from autoenvscaling.rewind.training.train import _calibrate_initial_pool
+    from autoenvscaling.trajectories.schema import SolverTrajectory, Turn
+
+    task = HarborTask(tmp_path / "task")
+    (task.path / "solution").mkdir(parents=True)
+    (task.path / "solution" / "solve.sh").write_text(
+        "# STEP 1\ntouch a\n# STEP 2\ntouch b\n# STEP 3\ntouch c\n"
+    )
+    parsed = validator.parse_task(task)
+    assert parsed.startable_k == [0]
+    settings = Settings(work_dir=tmp_path / "runs")
+    records = validator.split_records_path(task, settings)
+    append_jsonl(records, {"check": "isolated-prefix-1", "value": {"baseline": 0.2}})
+    append_jsonl(records, {"check": "isolated-suffix-1", "value": {"passed": True}})
+    pool = RewindPool(tmp_path / "pool")
+    ledger = BudgetLedger(tmp_path / "ledger.jsonl", "exp", 1)
+    bridge = RolloutBridge(pool, StaircaseTaskPool(), mode="rewind", settings=settings, runner=None,
+                           ledger=ledger, rng=Random(0), step=lambda: 7, journal=tmp_path / "groups.jsonl",
+                           policy_version=lambda: 6, base_max_turns=20)
+    trial = SolverTrajectory("confirm-1", task.task_id, "test", turns=[Turn("assistant", "ok")], reward=0.5)
+    result = CalibrationResult(task_id=task.task_id, mode="rewind", admitted=True, k_star=1,
+                               p0_mean=0.0, probes=[], total_cal_rollouts=8, policy_version=6)
+    journal = tmp_path / "calibration.jsonl"
+    append_jsonl(journal, {**result.model_dump(), "first_group": [asdict(trial)]})
+    await _calibrate_initial_pool(
+        [parsed], results_path=journal, endpoint=None, settings=settings, mode="rewind", runner=None,
+        ledger=ledger, offline=False, base_turns=20, concurrency=1, pool=pool, bridge=bridge, trainer=None,
+    )
+    [entry] = pool.active()
+    assert pool.staircase[entry.task_id].k_star == 1
+    assert bridge.tasks[entry.task_id].baseline_score(1) == 0.2
+    assert bridge.cached_first_groups[entry.task_id] == (6, [trial])
+
+
 async def test_calibration_group_reuse_for_b1_and_rewind_and_lazy_training_advance(tmp_path, monkeypatch):
     from random import Random
 

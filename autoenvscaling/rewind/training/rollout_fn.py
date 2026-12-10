@@ -168,19 +168,21 @@ class RolloutBridge:
                  depth: int = 0, parent_bottleneck_id: str | None = None):
         if not result.admitted:
             return
-        if self.bottleneck is not None:
+        if self.mode == "rewind" and len(parsed.checked_k) < parsed.n_steps:
             task = HarborTask(execution_path or Path(parsed.task_dir))
             self._restore_splits(task, parsed)
-        starts = (list(range(max(1, parsed.n_steps))) if self.mode == "text_hint"
-                  else list(parsed.startable_k) if self.mode == "rewind" else [0])
         self.tasks[entry_id] = parsed
         if execution_path is not None:
             self.pool.execution_paths[entry_id] = execution_path
-        state = self.pool.staircase.setdefault(entry_id, StaircaseState(
-            task_id=entry_id, n_steps=parsed.n_steps, startable_k=starts,
-            k_star=result.k_star, initial_k_star=result.k_star,
-            depth=depth, parent_bottleneck_id=parent_bottleneck_id,
-        ))
+        state = self.pool.staircase.get(entry_id)
+        if state is None:
+            starts = (list(range(max(1, parsed.n_steps))) if self.mode == "text_hint"
+                      else list(parsed.startable_k) if self.mode == "rewind" else [0])
+            state = self.pool.staircase[entry_id] = StaircaseState(
+                task_id=entry_id, n_steps=parsed.n_steps, startable_k=starts,
+                k_star=result.k_star, initial_k_star=result.k_star,
+                depth=depth, parent_bottleneck_id=parent_bottleneck_id,
+            )
         if initial_group and not state.history and result.policy_version is not None:
             self.cached_first_groups[entry_id] = result.policy_version, list(initial_group)
 

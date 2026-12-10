@@ -80,6 +80,10 @@ class SolverTrajectory:
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SolverTrajectory:
+        return cls(**{**data, "turns": [Turn(**turn) for turn in data.get("turns", [])]})
+
 
 def write_jsonl(path: Path, records: list[ProposerTrajectory | SolverTrajectory]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)

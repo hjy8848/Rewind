@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import ssl
+from itertools import cycle
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -14,13 +15,16 @@ from aiohttp import web
 class ModelProxy:
     def __init__(self, upstream: str, key: str | None, *,
                  task_service=None, solver: tuple[str, str | None] | None = None,
-                 model: str | None = None, solver_model: str | None = None):
-        self._proposer = self._target(upstream, key)
+                 model: str | None = None, solver_model: str | None = None,
+                 replicas: tuple[str, ...] = (), request_timeout: float = 180,
+                 trust_env: bool = True):
+        self._proposers = cycle([self._target(url, key) for url in (upstream, *replicas)])
         self._solver = self._target(*solver) if solver else None
         self._model = model
         self._solver_model = solver_model.removeprefix("openai/") if solver_model else None
         self._client = httpx.AsyncClient(
-            timeout=httpx.Timeout(180, connect=15), verify=ssl.create_default_context())
+            timeout=httpx.Timeout(request_timeout, connect=15), verify=ssl.create_default_context(),
+            trust_env=trust_env)
         app = web.Application(client_max_size=32 * 1024**2)
         app.router.add_post("/v1/chat/completions", self._chat)
         if task_service is not None:
@@ -43,6 +47,15 @@ class ModelProxy:
         await self._runner.setup()
         await web.UnixSite(self._runner, str(path)).start()
 
+    async def start_tcp(self, host: str, port: int) -> int:
+        async def models(request):
+            return web.json_response({"object": "list", "data": [{"id": self._model, "object": "model"}]})
+
+        self._runner.app.router.add_get("/v1/models", models)
+        await self._runner.setup()
+        await web.TCPSite(self._runner, host, port).start()
+        return self._runner.addresses[0][1]
+
     async def close(self) -> None:
         try:
             await self._runner.cleanup()
@@ -51,7 +64,7 @@ class ModelProxy:
 
     async def _chat(self, request: web.Request) -> web.StreamResponse:
         solver_route = request.path.startswith("/solver/")
-        target = self._solver if solver_route else self._proposer
+        target = self._solver if solver_route else next(self._proposers)
         assert target is not None
         url, headers = target
         body = await request.read()

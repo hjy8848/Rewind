@@ -3,6 +3,7 @@
 import json
 from math import isfinite
 from pathlib import Path
+from time import monotonic
 from urllib.request import urlopen
 
 from autoenvscaling.training.batch_bridge import (
@@ -11,6 +12,8 @@ from autoenvscaling.training.batch_bridge import (
     wait_for_batch,
     write_ready,
 )
+from autoenvscaling.training.verl.bridge import POLL_SECONDS
+from autoenvscaling.training.verl.router import rollout_router
 from autoenvscaling.trajectories.export import write_jsonl_atomic
 
 _ASSISTANT = "<|im_start|>assistant\n"
@@ -80,42 +83,54 @@ def training_batch(tokenizer, rows, *, max_tokens, ranks):
     return fields, list(group_ids)
 
 
-def run_updates(trainer, control_dir: Path, *, model, max_tokens, ranks, token_budget):
-    import torch
-    from verl import DataProto
-    from verl.utils.metric import reduce_metrics
-
+def run_updates(trainer, control_dir: Path, *, model, max_tokens, ranks, token_budget=None,
+                router_host="127.0.0.1", router_port=None):
     trainer.global_steps = 0
     trainer._load_checkpoint()
     trainer.checkpoint_manager.update_weights(trainer.global_steps)
     if trainer.global_steps:
         # Recover an update interrupted after its checkpoint and before weight publication.
         confirm_training_update(control_dir, trainer.global_steps - 1)
-    replica = trainer.llm_server_manager.get_replicas()[0]
-    router_url = "http://" + replica.server_address
+    addresses = [replica.server_address for replica in trainer.llm_server_manager.get_replicas()]
     if model is None:
-        with urlopen(router_url + "/v1/models", timeout=10) as response:
+        with urlopen(f"http://{addresses[0]}/v1/models", timeout=10) as response:
             [available] = json.load(response)["data"]
         model = available["id"]
+    with rollout_router(addresses, model, router_host, router_port) as router_url:
+        print(f"Rewind rollout URL {router_url} serves {len(addresses)} veRL replicas", flush=True)
+        _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, token_budget)
+
+
+def _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, token_budget):
+    import torch
+    from verl import DataProto
+    from verl.utils.metric import reduce_metrics
+
     for index in range(trainer.global_steps, trainer.total_training_steps):
         write_ready(control_dir, index, router_url, model=model)
-        rows = wait_for_batch(control_dir, index)
+        rows = wait_for_batch(control_dir, index, poll_s=POLL_SECONDS)
         if rows is None:
             return
         step = rows[0]["solver_step"]
         if step != index + 1 or any(row["role"] != "solver" for row in rows):
             raise ValueError(f"veRL expected solver step {index + 1}, got {step}")
+        started = monotonic()
         fields, group_ids = training_batch(trainer.tokenizer, rows, max_tokens=max_tokens, ranks=ranks)
+        lengths = [sum(mask) for mask in fields["attention_mask"]]
+        tokens = sum(lengths)
+        if token_budget is not None and tokens > token_budget:
+            raise ValueError(f"Rewind solver step {step} uses {tokens} tokens, exceeding "
+                             f"--token-budget={token_budget}")
         batch = DataProto.from_dict(tensors={
             key: torch.tensor(values, dtype=torch.float32 if key in {"advantages", "returns"} else torch.long)
             for key, values in fields.items()
-        }, meta_info={"global_token_num": [sum(mask) for mask in fields["attention_mask"]]})
-        if sum(batch.meta_info["global_token_num"]) > token_budget:
-            raise ValueError("Rewind batch exceeds the veRL worker's per-update token budget")
+        }, meta_info={"global_token_num": lengths})
         trainer.checkpoint_manager.sleep_replicas()
+        log_prob_started = monotonic()
         old_log_prob, _ = trainer._compute_old_log_prob(batch)
         batch = batch.union(old_log_prob)
         trainer.config.actor_rollout_ref.actor.ppo_mini_batch_size = len(fields["prompts"])
+        actor_started = monotonic()
         result = trainer._update_actor(batch)
         metrics = reduce_metrics(result.meta_info["metrics"])
         if not isfinite(metrics["actor/grad_norm"]):
@@ -123,6 +138,14 @@ def run_updates(trainer, control_dir: Path, *, model, max_tokens, ranks, token_b
         trainer.global_steps = step
         pending = update_receipt_path(control_dir, index).with_suffix(".pending")
         write_jsonl_atomic(pending, [{"update_index": index, "step": step, "group_ids": group_ids}])
+        save_started = monotonic()
         trainer._save_checkpoint()
+        publish_started = monotonic()
         trainer.checkpoint_manager.update_weights(step)
         confirm_training_update(control_dir, index)
+        print(f"Rewind step {step}: rows={len(rows)} tokens={tokens} "
+              f"prepare_s={log_prob_started - started:.2f} "
+              f"log_prob_s={actor_started - log_prob_started:.2f} "
+              f"actor_s={save_started - actor_started:.2f} "
+              f"checkpoint_s={publish_started - save_started:.2f} "
+              f"publish_s={monotonic() - publish_started:.2f}", flush=True)

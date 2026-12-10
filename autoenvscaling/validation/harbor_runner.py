@@ -26,6 +26,7 @@ Each trial ends in one of three states, and the checks depend on telling them ap
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -196,7 +197,8 @@ class HarborRunner:
     def __init__(self, jobs_root: Path, *, env_type: str = "modal", max_concurrent: int = 8,
                  max_retries: int = DEFAULT_MAX_RETRIES, quiet: bool = True,
                  environment_import_path: str | None = None,
-                 environment_kwargs: dict[str, Any] | None = None) -> None:
+                 environment_kwargs: dict[str, Any] | None = None,
+                 trial_slots: asyncio.Semaphore | None = None) -> None:
         self.jobs_root = Path(jobs_root)
         self.env_type = env_type
         self.max_concurrent = max(1, max_concurrent)
@@ -204,22 +206,30 @@ class HarborRunner:
         self.quiet = quiet
         self.environment_import_path = environment_import_path
         self.environment_kwargs = dict(environment_kwargs or {})
+        self.trial_slots = trial_slots
 
     async def run(self, task_dir: Path, agent: AgentSpec, *, n_attempts: int = 1,
                   label: str = "trial", instruction: str | None = None,
                   public_network: bool = False,
-                  allowed_hosts: tuple[str, ...] = ()) -> RunResult:
+                  allowed_hosts: tuple[str, ...] = (),
+                  trial_slots: asyncio.Semaphore | None = None) -> RunResult:
         from harbor.job import Job
 
         if n_attempts < 1:
             raise ValueError(f"n_attempts must be at least 1, got {n_attempts}")
         run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
         run_dir = self.jobs_root / _safe_name(label) / run_id
-        staged = stage_task(Path(task_dir), run_dir / "task", instruction=instruction,
-                            public_network=public_network, allowed_hosts=allowed_hosts)
+        staged = await asyncio.to_thread(
+            stage_task, Path(task_dir), run_dir / "task", instruction=instruction,
+            public_network=public_network, allowed_hosts=allowed_hosts,
+        )
         config = self._job_config(staged, agent, n_attempts=n_attempts, jobs_dir=run_dir,
                                   job_name="job")
         job = await Job.create(config)
+        trial_slots = trial_slots or self.trial_slots
+        if trial_slots is not None:
+            # Harbor 0.23.0 has a per-trial semaphore but no public way to share it across jobs.
+            job._trial_queue._semaphore = trial_slots
         job_result = await job.run()
         outcomes = []
         for trial_result in job_result.trial_results:

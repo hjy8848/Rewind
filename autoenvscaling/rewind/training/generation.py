@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
 import shlex
 import shutil
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time
@@ -35,7 +37,7 @@ from autoenvscaling.rewind.agents.prefix_pi import encode_script
 from autoenvscaling.rewind.calibration.calibrator import AccountedRunner, calibrate
 from autoenvscaling.rewind.oracle.step_parser import parse_steps
 from autoenvscaling.rewind.oracle.validator import split_records_path, validate_task
-from autoenvscaling.rewind.runner import split_scripts
+from autoenvscaling.rewind.runner import BoundedRunner, split_scripts
 from autoenvscaling.rewind.runtime import (
     append_jsonl,
     load_jsonl_rows,
@@ -62,7 +64,7 @@ from autoenvscaling.rewind.training.solver_tool_guard import (
 )
 from autoenvscaling.sandbox.docker_backend import DockerBackend
 from autoenvscaling.trajectories.export import write_jsonl_atomic
-from autoenvscaling.trajectories.schema import ProposerTrajectory
+from autoenvscaling.trajectories.schema import ProposerTrajectory, SolverTrajectory
 from autoenvscaling.validation.admission import validate
 from autoenvscaling.validation.harbor_runner import AgentSpec
 
@@ -266,12 +268,14 @@ class SharedEpisodeRunner(EpisodeRunner):
         solver_endpoint=None,
         enable_docker_task_service: bool | None = None,
         bottleneck_materials=None,
+        trial_slots: asyncio.Semaphore | None = None,
         **kwargs,
     ):
         self.proposer_cfg = proposer_cfg or ProposerStreamlineConfig()
         self.rewind_admission = rewind_admission
         self.solver_endpoint = solver_endpoint
         self.bottleneck_materials = bottleneck_materials
+        self.trial_slots = trial_slots
         self._docker_task_service_url: str | None = None
         host_env = filtered_proposer_env(kwargs.get("host_env"), self.proposer_cfg)
         kwargs["host_env"] = host_env
@@ -316,6 +320,7 @@ class SharedEpisodeRunner(EpisodeRunner):
                 max_solve_n=self.proposer_cfg.solver_tool_max_n,
                 bind_host=bind_host,
                 advertise_host=advertise_host,
+                trial_slots=self.trial_slots,
             )
             async with service:
                 self._docker_task_service_url = service.endpoint
@@ -510,10 +515,11 @@ def generation_factory(
         endpoint = configure_solver(endpoint, neutral=neutral)
         reviewer = reviewer_spec(settings, proposer)
         staged = {}
+        validation_locks: dict[str, asyncio.Lock] = {}
+        trial_slots = runner.trial_slots if isinstance(runner, BoundedRunner) else None
         calibration_results = {}
         task_assignments = {}
         captured_exercises = {}
-        exercise_groups = {}
         generated_path = out / "generated_tasks.jsonl"
 
         def materials(assignment):
@@ -543,11 +549,11 @@ def generation_factory(
             if bottleneck_id is not None:
                 traj.usage["bottleneck_check_cost_usd"] = costs["validate"] + costs["calibrate"]
                 if result is not None and result.admitted:
-                    exercise_groups[traj.trajectory_id] = captured_exercises.pop(path)
                     append_jsonl(generated_path, {
                         "entry_id": traj.task_digest, "task": parsed.model_dump(),
                         "calibration": result.model_dump(), "trajectory_id": traj.trajectory_id,
                         "depth": 1, "parent_bottleneck_id": bottleneck_id,
+                        "first_group": [asdict(trial) for trial in captured_exercises.pop(path)],
                     }, fsync=True)
             append_jsonl(out / "generated_task_audit.jsonl", {
                 "trajectory_id": traj.trajectory_id, "task_id": path.name,
@@ -572,7 +578,7 @@ def generation_factory(
                 trajectory = await SharedEpisodeRunner(
                     kwargs.pop("settings"), proposer_cfg=cfg, rewind_admission=bridge.mode == "rewind",
                     solver_endpoint=endpoint, host_env=host_env,
-                    bottleneck_materials=materials,
+                    bottleneck_materials=materials, trial_slots=trial_slots,
                 ).run(assignment, **kwargs)
             usage = trajectory.usage
             if trajectory.turns:
@@ -623,6 +629,10 @@ def generation_factory(
             key = original.digest()
             work = out / "generated-validation" / key
             work.mkdir(parents=True, exist_ok=True)
+            async with validation_locks.setdefault(key, asyncio.Lock()):
+                return await validate_submission(original, settings, key, work)
+
+        async def validate_submission(original, settings, key, work):
             task = original
             if settings.sandbox.harbor_env == "singularity":
                 bases = json.loads(os.environ["AES_APPTAINER_TASK_BASES"])
@@ -635,9 +645,10 @@ def generation_factory(
                 return ValidationReport(original.task_id, [
                     CheckResult("rewind_shared_validation", False, "Oracle admission or stability failed")
                 ])
-            with bridge.ledger.measure("validate"):
-                report = await validate(task, settings, checks=(CONTAMINATION, RUBRIC),
-                                        reviewer=reviewer)
+            async with trial_slots if trial_slots is not None else nullcontext():
+                with bridge.ledger.measure("validate"):
+                    report = await validate(task, settings, checks=(CONTAMINATION, RUBRIC),
+                                            reviewer=reviewer)
             assignment = task_assignments.get(original.path)
             if assignment is not None and assignment.direction == "bottleneck":
                 cost = sum(float(check.data.get("cost_usd") or 0) for check in report.checks)
@@ -677,6 +688,7 @@ def generation_factory(
                     bridge.add_task(key, parsed, result, execution_path=task.path, initial_group=captured)
                     append_jsonl(generated_path, {
                         "entry_id": key, "task": parsed.model_dump(), "calibration": result.model_dump(),
+                        "first_group": [asdict(trial) for trial in captured],
                     }, fsync=True)
             ratings = next((probe.rewards for probe in result.probes if probe.k == result.k_star),
                            result.probes[0].rewards)
@@ -696,31 +708,29 @@ def generation_factory(
             calibrate_fn=admission, workspace_fn=workspace_builder,
             persist_state=cfg.persist_state, record_generated=record_generated,
             task_assignments=task_assignments, bottleneck=bottleneck,
-            restore_exercises=lambda: restore_generated(generated_path, bridge, exercises_only=True,
-                                                        initial_groups=exercise_groups),
+            restore_exercises=lambda: restore_generated(generated_path, bridge, exercises_only=True),
             max_concurrent_chains=concurrency,
         )
 
     return factory
 
 
-def restore_generated(path: Path, bridge, *, exercises_only=False, initial_groups=None):
+def restore_generated(path: Path, bridge, *, exercises_only=False):
     from autoenvscaling.rewind.schemas import CalibrationResult, ParsedTask
 
     for row in load_jsonl_rows(path, allow_truncated_tail=True):
         parent = row.get("parent_bottleneck_id")
         if exercises_only and parent is None:
             continue
-        initial_group = None
         if parent is not None:
             entry = bridge.pool.entries.get(row["entry_id"])
             if (entry is None or entry.trajectory_id != row["trajectory_id"]
                     or entry.task_id in bridge.tasks):
                 continue
-            if initial_groups is not None:
-                initial_group = initial_groups.get(entry.trajectory_id)
         parsed = ParsedTask.model_validate(row["task"])
+        result = CalibrationResult.model_validate(row["calibration"])
+        group = row.get("first_group", []) if result.policy_version == bridge.policy_version() else []
         bridge.add_task(row["entry_id"], parsed,
-                        CalibrationResult.model_validate(row["calibration"]),
-                        execution_path=Path(parsed.task_dir), initial_group=initial_group,
+                        result, execution_path=Path(parsed.task_dir),
+                        initial_group=[SolverTrajectory.from_dict(trial) for trial in group],
                         depth=row.get("depth", 0), parent_bottleneck_id=parent)

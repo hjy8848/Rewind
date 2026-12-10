@@ -20,13 +20,14 @@ from pathlib import Path
 from typing import Self
 
 from aiohttp import web
+from harbor.utils.container_cache import docker_build_context_hash
 
 from autoenvscaling.calibration.solver import SolverEndpoint, run_solver
 from autoenvscaling.config import Settings
 from autoenvscaling.proposer.solver_tool import build_report
-from autoenvscaling.rewind.runner import DockerPublicNetworkRunner, RewindRunner
+from autoenvscaling.rewind.runner import DOCKER_ENVIRONMENT, DockerPublicNetworkRunner, RewindRunner
 from autoenvscaling.tasks import HarborTask
-from autoenvscaling.validation.admission import EXECUTION_CHECKS, validate
+from autoenvscaling.validation.admission import EXECUTION_CHECKS, has_infra_error, validate
 from autoenvscaling.validation.harbor_runner import HarborRunner, TrialRunner
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,7 @@ class DockerTaskService:
         port: int = 0,
         runner_factory=None,
         offline_pi: bool = False,
+        trial_slots: asyncio.Semaphore | None = None,
     ):
         self._root = Path(root).resolve()
         self._root.mkdir(parents=True, exist_ok=True)
@@ -87,6 +89,8 @@ class DockerTaskService:
         self._port = port
         self._runner_factory = runner_factory
         self._offline_pi = offline_pi
+        self._trial_slots = trial_slots
+        self._validations = {}
         self._lock = asyncio.Lock()
         self._app_runner: web.AppRunner | None = None
         self._bound_port: int | None = None
@@ -101,7 +105,8 @@ class DockerTaskService:
         if self._runner_factory is not None:
             return self._runner_factory(jobs_dir)
         base: TrialRunner = DockerPublicNetworkRunner(
-            HarborRunner(jobs_dir, env_type="docker", max_concurrent=2)
+            HarborRunner(jobs_dir, env_type="docker", max_concurrent=self._max_solve_n,
+                         environment_import_path=DOCKER_ENVIRONMENT, trial_slots=self._trial_slots)
         )
         if self._offline_pi:
             return RewindRunner(base, offline=True)
@@ -148,12 +153,15 @@ class DockerTaskService:
         except (tarfile.TarError, ValueError, OSError) as exc:
             return {"passed": False, "error": f"invalid task archive: {exc}", "checks": []}
         try:
-            report = await validate(
-                HarborTask(task_dir),
-                self._settings,
-                checks=EXECUTION_CHECKS,
-                runner=self._make_runner(work / "jobs"),
-            )
+            digest = docker_build_context_hash(context=task_dir)
+            report = self._validations.get(digest)
+            if report is None:
+                report = await validate(
+                    HarborTask(task_dir), self._settings, checks=EXECUTION_CHECKS,
+                    runner=self._make_runner(work / "jobs"),
+                )
+                if not has_infra_error(report):
+                    self._validations[digest] = report
             payload = report.to_dict()
             if only in ("reference", "empty"):
                 wanted = "reference_solution" if only == "reference" else "empty_solution"

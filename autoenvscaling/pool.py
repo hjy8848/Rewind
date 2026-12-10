@@ -27,7 +27,7 @@ import json
 import random
 import shutil
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -266,7 +266,13 @@ class Pool:
 
     def latest_rollouts(self, task_id: str, limit: int = 16) -> list[dict[str, Any]]:
         path = self.root / "rollouts" / f"{task_id}.jsonl"
-        return read_jsonl(path)[-limit:] if path.exists() else []
+        if not path.exists():
+            return []
+        if limit <= 0:
+            return read_jsonl(path)[-limit:]
+        with path.open(encoding="utf-8") as stream:
+            rows = deque((line for line in stream if line.strip()), maxlen=limit)
+        return [json.loads(row) for row in rows]
 
     def latest_rollout_trajectories(self, task_id: str, limit: int = 16) -> list[SolverTrajectory]:
         known = SolverTrajectory.__dataclass_fields__

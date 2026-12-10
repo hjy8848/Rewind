@@ -582,9 +582,14 @@ async def test_docker_task_service_serves_validate_and_solve_and_networked_backe
 
     # 2) DockerTaskService serves both /tools/validate and /tools/solve over HTTP.
     task = _make_task(tmp_path / "src", "demo-task", "Solve it.", "# STEP 1\necho ok\n")
+    validations = []
 
     async def fake_validate(t, settings, *, checks, runner):
-        return ValidationReport(t.task_id, [CheckResult("reference_solution", True, "ok", {"reward": 1.0})])
+        validations.append(t.digest())
+        return ValidationReport(t.task_id, [
+            CheckResult("reference_solution", True, "ok", {"reward": 1.0}),
+            CheckResult("empty_solution", True, "ok", {"reward": 0.0}),
+        ])
 
     async def fake_run_solver(t, solver, *, n, harbor_env, hints, runner):
         assert harbor_env == "docker" and n == 2
@@ -606,6 +611,9 @@ async def test_docker_task_service_serves_validate_and_solve_and_networked_backe
         val_resp = await asyncio.to_thread(request_trial, service.endpoint, task.path, kind="validate")
         assert val_resp["passed"] is True
         assert val_resp["checks"][0]["name"] == "reference_solution"
+        empty = await asyncio.to_thread(request_trial, service.endpoint, task.path, kind="validate", only="empty")
+        assert [check["name"] for check in empty["checks"]] == ["empty_solution"]
+        assert len(validations) == 1
 
         solve_resp = await asyncio.to_thread(request_trial, service.endpoint, task.path, kind="solve", n=2)
         assert solve_resp["attempts_with_reward"] == 2

@@ -106,11 +106,15 @@ class MilesBridgeTrainer:
         base = self.public_base_url or f"{router_url.rstrip('/')}/v1"
         return SolverEndpoint(base_url=base, model=model, api_key_env=self.api_key_env)
 
+    def _check_worker(self) -> None:
+        """Surface worker failures when the backend reports them in the bridge directory."""
+
     async def acquire(self) -> StepHandle:
         if self._outstanding is not None:
             return self._outstanding
         deadline = None if self.timeout_s is None else time.monotonic() + self.timeout_s
         while True:
+            self._check_worker()
             pending = pending_ready(self.control_dir)
             if pending:
                 rollout_id = pending[0]
@@ -148,6 +152,7 @@ class MilesBridgeTrainer:
         deadline = time.monotonic() + (self.timeout_s if self.timeout_s is not None else 1800)
         receipt = update_receipt_path(self.control_dir, update_index)
         while not receipt.is_file():
+            self._check_worker()
             if time.monotonic() >= deadline:
                 raise TimeoutError(
                     f"{self.worker_name} did not confirm solver update {update_index} in {self.control_dir}"

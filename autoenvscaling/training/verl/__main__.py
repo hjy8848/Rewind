@@ -3,6 +3,10 @@
 import argparse
 from pathlib import Path
 
+from autoenvscaling.training.batch_bridge import STOP_FILE
+from autoenvscaling.training.verl.bridge import WORKER_ERROR
+from autoenvscaling.trajectories.export import write_jsonl_atomic
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -13,14 +17,33 @@ def main(argv=None):
     parser.add_argument("--steps", type=int, required=True)
     parser.add_argument("--devices", type=int, required=True)
     parser.add_argument("--max-tokens", type=int, default=8192, help="Context limit per trajectory")
-    parser.add_argument("--token-budget", type=int, default=131072, help="Token limit per optimizer update")
-    parser.add_argument("--rollout", choices=("vllm", "sglang"), default="sglang")
+    parser.add_argument("--token-budget", type=int, help="Optional token limit per optimizer update")
+    parser.add_argument("--rollout", choices=("vllm", "sglang"), default="vllm")
+    parser.add_argument("--rollout-tp", type=int, default=1, help="Tensor parallel size per rollout replica")
+    parser.add_argument("--router-host", default="127.0.0.1", help="Worker router bind address")
+    parser.add_argument("--router-port", type=int, help="Fixed worker router port for a tunnel")
     parser.add_argument("--lr", type=float, default=1e-6)
     parser.add_argument("--set", dest="overrides", action="append", default=[], help="veRL Hydra override")
     args = parser.parse_args(argv)
-    if min(args.steps, args.devices, args.max_tokens, args.token_budget) < 1 or args.lr <= 0:
+    if min(args.steps, args.devices, args.max_tokens, args.rollout_tp) < 1 or args.lr <= 0:
         parser.error("steps, devices, token limits and learning rate must be positive")
+    if args.token_budget is not None and args.token_budget < 1:
+        parser.error("--token-budget must be positive")
+    if args.devices % args.rollout_tp:
+        parser.error("--devices must be divisible by --rollout-tp")
 
+    error_path = args.bridge_dir.resolve() / WORKER_ERROR
+    (error_path.parent / STOP_FILE).unlink(missing_ok=True)
+    error_path.unlink(missing_ok=True)
+    try:
+        launch(args)
+    except Exception as exc:
+        write_jsonl_atomic(error_path, [{"error": f"{type(exc).__name__}: {exc}"}])
+        raise
+    return 0
+
+
+def launch(args):
     import ray
     import verl.trainer
     from hydra import compose, initialize_config_dir
@@ -47,10 +70,11 @@ def main(argv=None):
                 resource_pool_manager=self.init_resource_pool_mgr(config),
                 ray_worker_group_cls=worker_group, train_dataset=[0], val_dataset=[0],
             )
-            trainer.init_workers()
             try:
+                trainer.init_workers()
                 run_updates(trainer, args.bridge_dir.resolve(), model=args.served_model,
-                            max_tokens=args.max_tokens, ranks=args.devices, token_budget=args.token_budget)
+                            max_tokens=args.max_tokens, ranks=args.devices, token_budget=args.token_budget,
+                            router_host=args.router_host, router_port=args.router_port)
             finally:
                 trainer._shutdown_dump_executor()
 
@@ -59,7 +83,7 @@ def main(argv=None):
             "actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1",
             "actor_rollout_ref.actor.use_dynamic_bsz=False",
             "actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=1",
-            f"actor_rollout_ref.rollout.tensor_model_parallel_size={args.devices}",
+            f"actor_rollout_ref.rollout.tensor_model_parallel_size={args.rollout_tp}",
             *args.overrides,
         ])
     with open_dict(config):
@@ -97,7 +121,6 @@ def main(argv=None):
         config.actor_rollout_ref.rollout.max_model_len = args.max_tokens
     OmegaConf.resolve(config)
     run_ppo(config, task_runner_class=RewindTaskRunner)
-    return 0
 
 
 if __name__ == "__main__":
