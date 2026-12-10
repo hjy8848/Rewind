@@ -318,14 +318,19 @@ def _build_trainer(args, config: dict, *, confirm_updates=False):
         (args.out / "sft_warm_start.json").write_text(
             json.dumps({"checkpoint_dir": str(args.sft_checkpoint.resolve())}) + "\n", encoding="utf-8",
         )
+    solver_timeout_s = config.get("harness", {}).get("solver_timeout_s")
     if args.dry_run_steps is not None:
-        return FixedEndpointTrainer(SolverEndpoint.from_env(), out_dir=args.out / "batches")
+        ep = SolverEndpoint.from_env()
+        if solver_timeout_s is not None:
+            ep = replace(ep, timeout_sec=float(solver_timeout_s))
+        return FixedEndpointTrainer(ep, out_dir=args.out / "batches")
     if not args.bridge_dir:
         raise ValueError("live RL requires --bridge-dir for a configured training worker")
     if config.get("trainer_backend") == "verl":
-        return VerlBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url)
+        return VerlBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url,
+                                 solver_timeout_s=solver_timeout_s)
     return MilesBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url,
-                              confirm_updates=confirm_updates)
+                              confirm_updates=confirm_updates, solver_timeout_s=solver_timeout_s)
 
 
 async def _calibrate_initial_pool(
@@ -395,6 +400,10 @@ async def run(args, config):
         raise ValueError("bottleneck training requires models.proposer_model")
     proposer_cfg = ProposerStreamlineConfig.from_dict(config.get("proposer"))
     settings = Settings(work_dir=args.out)
+    from autoenvscaling.config import _apply as _apply_settings
+    for section in ("selfplay", "calibration"):
+        if section in config and isinstance(config[section], dict):
+            _apply_settings(getattr(settings, section), config[section])
     settings.sandbox.backend = config["sandbox"]["backend"]
     settings.sandbox.harbor_env = config["sandbox"]["harbor_env"]
     settings.sandbox.proposer_timeout_s = proposer_cfg.timeout_s

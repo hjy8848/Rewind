@@ -89,7 +89,8 @@ class MilesBridgeTrainer:
 
     def __init__(self, control_dir: Path, *, model: str = "policy", public_base_url: str | None = None,
                  api_key_env: str = "AES_SOLVER_API_KEY", poll_s: float = 5.0,
-                 timeout_s: float | None = None, confirm_updates: bool = False):
+                 timeout_s: float | None = None, confirm_updates: bool = False,
+                 solver_timeout_s: float | None = None):
         self.control_dir = Path(control_dir)
         self.control_dir.mkdir(parents=True, exist_ok=True)
         (self.control_dir / STOP_FILE).unlink(missing_ok=True)
@@ -99,12 +100,14 @@ class MilesBridgeTrainer:
         self.poll_s = poll_s
         self.timeout_s = timeout_s
         self.confirm_updates = confirm_updates
+        self.solver_timeout_s = solver_timeout_s
         self.solver_step: int | None = None
         self._outstanding: StepHandle | None = None
 
     def _endpoint(self, router_url: str, model: str) -> SolverEndpoint:
         base = self.public_base_url or f"{router_url.rstrip('/')}/v1"
-        return SolverEndpoint(base_url=base, model=model, api_key_env=self.api_key_env)
+        kwargs = {"timeout_sec": float(self.solver_timeout_s)} if self.solver_timeout_s is not None else {}
+        return SolverEndpoint(base_url=base, model=model, api_key_env=self.api_key_env, **kwargs)
 
     def _check_worker(self) -> None:
         """Surface worker failures when the backend reports them in the bridge directory."""

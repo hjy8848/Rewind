@@ -10,9 +10,9 @@ POLL_SECONDS = 0.5
 class VerlBridgeTrainer(MilesBridgeTrainer):
     worker_name = "veRL"
 
-    def __init__(self, control_dir, *, public_base_url=None):
+    def __init__(self, control_dir, *, public_base_url=None, solver_timeout_s=None):
         super().__init__(control_dir, public_base_url=public_base_url, confirm_updates=True,
-                         poll_s=POLL_SECONDS, timeout_s=1800)
+                         poll_s=POLL_SECONDS, timeout_s=1800, solver_timeout_s=solver_timeout_s)
 
     def _check_worker(self):
         path = self.control_dir / WORKER_ERROR
