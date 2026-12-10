@@ -16,6 +16,8 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, required=True, help="veRL checkpoint directory")
     parser.add_argument("--steps", type=int, required=True)
     parser.add_argument("--devices", type=int, required=True)
+    parser.add_argument("--device", choices=("auto", "cuda", "npu"), default="auto",
+                        help="Accelerator device type (auto detects cuda vs npu)")
     parser.add_argument("--max-tokens", type=int, default=8192, help="Context limit per trajectory")
     parser.add_argument("--token-budget", type=int, help="Optional token limit per optimizer update")
     parser.add_argument("--rollout", choices=("vllm", "sglang"), default="vllm")
@@ -86,8 +88,12 @@ def launch(args):
             f"actor_rollout_ref.rollout.tensor_model_parallel_size={args.rollout_tp}",
             *args.overrides,
         ])
+    import torch
+    device = args.device
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "npu"
     with open_dict(config):
-        config.trainer.device = "npu"
+        config.trainer.device = device
         config.trainer.nnodes = 1
         config.trainer.n_gpus_per_node = args.devices
         config.trainer.total_training_steps = args.steps

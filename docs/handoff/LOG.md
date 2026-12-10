@@ -148,3 +148,17 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 
 - `d2ca15e` removes `rubric_review` from the shared B1, REWIND, and Bottleneck generation path and its proposer instructions. Oracle execution and stability checks, held-out contamination checks, solver calibration, and the Bottleneck copy check still run.
 - Full pytest passed with 487 tests and 19 skips. Use this admission policy across all three arms and keep the earlier rubric-enabled pilot results separate. The next step is the full-batch Ascend smoke on a3 and the allocated 910B devices.
+
+---
+
+## 2026-12-10 16:20 — Gemini (Live 1-step veRL 0.9.1 DPPO smoke on 8× A800 + `a3` Docker & 3 fixes)
+- **What changed**:
+  - `autoenvscaling/training/verl/__main__.py`: added `--device {auto,cuda,npu}` (default `auto` detects CUDA vs NPU instead of hardcoding `npu`).
+  - `autoenvscaling/training/verl/worker.py`: passed `"temperature"` in `DataProto.meta_info` required by veRL 0.9.1 `FSDPEngine.prepare_model_inputs`.
+  - `autoenvscaling/rewind/agents/prefix_pi.py`: added POSIX `find`/`sha256sum` fallback (`_test_integrity_posix`) when minimal pure-C/Alpine containers lack `python3` (exit 127).
+- **Live 1-step veRL smoke (`a800` 8× NVIDIA A800-SXM4-80GB `Qwen3.5-9B`, `rift-gpu-train` `verl 0.9.1` + `vllm 0.19.1` TP=1 DP=8 ↔ `a3` 24 Docker trial slots + 0-MB `/opt/rewind-node` bind-mount)**:
+  - Verified full end-to-end loop: `a3` Harbor rollouts (`mini-vm-debug` admitted at `mean=0.5625`, 16-rollout Step 1 batch = `2.83 MB`) → cross-host `bridge` → 8× A800 FSDP2 `rewind_dppo_tv` update → checkpoint save → weight publish → `confirmed_update_000000.jsonl` receipt → clean GPU release (`0 MiB`).
+  - Measured Step 1 timings (`rows=16`, `tokens=235,694`, peak VRAM `60 GB / 80 GB`): `prepare_s=3.36s`, `log_prob_s=15.56s`, `actor_s=177.82s` (includes first `torch.compile`), `checkpoint_s=17.38s` (`106 GB` FSDP2 ckpt on NVMe), `publish_s=5.78s`.
+  - Operational requirements locked for full RL: pass `--max-tokens 49152 --set actor_rollout_ref.rollout.prompt_length=32768 --set actor_rollout_ref.rollout.response_length=16384` (prevents veRL's default `512`-token truncation of Qwen3.5 thinking turns) and `--set trainer.max_actor_ckpt_to_keep=1` (`a800:/data` has ~220 GB free).
+- **Next step**:
+  - Batch step-label & validate 60–80 seed tasks from `a3:/root/hejingyu/datasets/litecoder-staged-fast`, export `prepared_tasks.jsonl` + frozen `holdout.json`, and launch full RL training on 8× A800 + `a3`.

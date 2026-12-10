@@ -121,10 +121,11 @@ def _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, tok
         if token_budget is not None and tokens > token_budget:
             raise ValueError(f"Rewind solver step {step} uses {tokens} tokens, exceeding "
                              f"--token-budget={token_budget}")
+        temperature = float(getattr(getattr(getattr(getattr(trainer, "config", None), "actor_rollout_ref", None), "rollout", None), "temperature", 1.0))
         batch = DataProto.from_dict(tensors={
             key: torch.tensor(values, dtype=torch.float32 if key in {"advantages", "returns"} else torch.long)
             for key, values in fields.items()
-        }, meta_info={"global_token_num": lengths})
+        }, meta_info={"global_token_num": lengths, "temperature": temperature})
         trainer.checkpoint_manager.sleep_replicas()
         log_prob_started = monotonic()
         old_log_prob, _ = trainer._compute_old_log_prob(batch)

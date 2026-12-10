@@ -186,12 +186,38 @@ async def check_workspace(environment, timeout: int) -> None:
         raise WorkspaceArtifactError("REWIND workspace did not pass the oracle artifact check")
 
 
+async def _test_integrity_posix(environment, timeout: int) -> dict:
+    """Fallback integrity snapshot for minimal containers without python3 (e.g. pure C/Alpine)."""
+    script = (
+        "for root in /tests tests; do "
+        "[ -e \"$root\" ] || continue; "
+        "find \"$root\" \\( -type f -o -type l \\) 2>/dev/null | LC_ALL=C sort | "
+        "while IFS= read -r f; do "
+        "if [ -L \"$f\" ]; then printf 'L\\t%s\\t%s\\n' \"$f\" \"$(readlink \"$f\")\"; "
+        "elif command -v sha256sum >/dev/null 2>&1; then printf 'F\\t%s\\t%s\\n' \"$f\" \"$(sha256sum \"$f\" | awk '{print $1}')\"; "
+        "else printf 'F\\t%s\\t%s\\n' \"$f\" \"$(cksum \"$f\" | awk '{print $1\":\"$2}')\"; fi; "
+        "done; done"
+    )
+    result = await exec_as_trial_agent(environment, command=script, timeout_sec=timeout)
+    if result.return_code != 0:
+        raise RewindEnvironmentError("REWIND test integrity snapshot failed")
+    tests = {}
+    for line in (result.stdout or "").splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) == 3:
+            kind, path, val = parts
+            tests[path] = ["link" if kind == "L" else "file", val]
+    return {"tests": tests, "deps": {}}
+
+
 async def _test_integrity(environment, timeout: int, dependency_paths=None) -> dict:
     encoded = None
     if dependency_paths is not None:
         encoded = base64.b64encode(zlib.compress(json.dumps(dependency_paths).encode())).decode()
     command = f"python3 - <<'PY'\nprevious_paths = {encoded!r}\n{_TEST_INTEGRITY_SCRIPT}PY"
     result = await exec_as_trial_agent(environment, command=command, timeout_sec=timeout)
+    if result.return_code == 127:
+        return await _test_integrity_posix(environment, timeout)
     if result.return_code != 0:
         raise RewindEnvironmentError("REWIND test integrity snapshot failed")
     try:
