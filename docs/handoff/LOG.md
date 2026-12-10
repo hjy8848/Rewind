@@ -143,3 +143,8 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - `f7b5da6` adds the vLLM replica router and veRL worker failure reporting, and removes the default aggregate token cap. Harbor shares a limit across individual trials and reuses builds for simple Dockerfile tasks. REWIND restores validated starts and can recover first-group calibration samples for the same policy version.
 - Full pytest passed with 485 tests and 19 skips. The local Docker smoke scored four trials across two Harbor jobs with one Compose build. Simulated veRL tests exercised eight streaming replica endpoints and a 256-trajectory batch.
 - Next step: on the allocated 8×910B and a3, follow `cmd/rewind/VERL.md` to run one full vLLM/FSDP2 update with 24 Harbor trial slots. Confirm receipt and checkpoint recovery, then record Docker setup and checkpoint timings before launching the three-arm comparison.
+
+## 2026-12-10 — Codex, rewind-phase-2-3
+
+- `d2ca15e` removes `rubric_review` from the shared B1, REWIND, and Bottleneck generation path and its proposer instructions. Oracle execution and stability checks, held-out contamination checks, solver calibration, and the Bottleneck copy check still run.
+- Full pytest passed with 487 tests and 19 skips. Use this admission policy across all three arms and keep the earlier rubric-enabled pilot results separate. The next step is the full-batch Ascend smoke on a3 and the allocated 910B devices.
