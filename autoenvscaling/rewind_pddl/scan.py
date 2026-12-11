@@ -33,7 +33,8 @@ async def scan(args):
     rollouts = Rollouts(args.out / "scan.jsonl", ledger, concurrency=args.concurrency,
                         memory_mb=args.planner_memory_mb or None)
     cfg = EpisodeConfig(max_actions_per_turn=args.actions_per_turn, thinking=args.thinking == "on",
-                        obfuscate=args.obfuscate)
+                        obfuscate=args.obfuscate, max_tokens_per_turn=args.max_tokens_per_turn,
+                        executor=args.executor)
     scope = f"{args.model}:{args.actions_per_turn}:{args.thinking}:{args.obfuscate}"
     curves = []
     async with Client(args.endpoint, args.model, concurrency=args.concurrency) as client:
@@ -119,6 +120,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=8)
     parser.add_argument("--actions-per-turn", type=int, default=1)
+    parser.add_argument("--max-tokens-per-turn", type=int, default=9192)
+    parser.add_argument("--executor", choices=["autoplanbench", "native"], default="autoplanbench")
     parser.add_argument("--thinking", choices=["on", "off"], default="on")
     parser.add_argument("--obfuscate", action="store_true")
     parser.add_argument("--k0-only", action="store_true")

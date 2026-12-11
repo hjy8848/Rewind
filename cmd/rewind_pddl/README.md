@@ -36,6 +36,31 @@ for the cap.
 
 ## Scan, training and evaluation
 
+The scan and shared base config use AutoPlanBench's `RawPDDLEnvironment` for
+action execution and goal checks, with 9192 output tokens per request. The
+REWIND Solver supplies its existing prompts, starting states, and action budgets.
+Install Tarski and put the pinned AutoPlanBench source checkout on `PYTHONPATH`.
+Build VAL and set `VAL` to its binary directory. AutoPlanBench invokes `validate`
+in lowercase and expects paths without shell spaces.
+
+```bash
+uv pip install 'tarski==0.7.0'
+git clone --filter=blob:none --sparse https://github.com/minecraft-saar/autoplanbench.git /path/to/autoplanbench
+git -C /path/to/autoplanbench checkout c7cbbb26bde0be4ab200a2bbeb0d33e4c60f39ec
+git -C /path/to/autoplanbench sparse-checkout set llm_planning/raw_pddl_input utils
+export PYTHONPATH="/path/to/autoplanbench${PYTHONPATH:+:$PYTHONPATH}"
+git clone https://github.com/KCL-Planning/VAL.git /path/to/val
+git -C /path/to/val checkout 3c7a1f330bdab0ba28a4762bb45c3f06c27fb6d4
+cmake -S /path/to/val -B /path/to/val/build -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+cmake --build /path/to/val/build --target Validate --parallel
+export VAL=/path/to/val/build/bin
+if [ ! -x "$VAL/validate" ]; then ln -s Validate "$VAL/validate"; fi
+```
+
+To reproduce a run with the original executor, set `episode.executor = "native"`
+in its base or pass `--executor native` to the scan. Specify the original token
+limit with `episode.max_tokens_per_turn` or `--max-tokens-per-turn`.
+
 The scan uses a frozen Solver endpoint. Use a separate output directory for each
 prompt variant. The PDDL training loop uses the existing veRL worker and its
 bridge directory. Set the positive GPU-hour budget and the LiteLLM proposer

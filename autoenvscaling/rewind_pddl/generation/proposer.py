@@ -77,7 +77,7 @@ class Generator:
 
         rng = Random(rng_seed)
         with manifest.process_mode("generate"):
-            async with Client(endpoint, self.config["model"], key_env="AES_PROPOSER_API_KEY") as proposer:
+            async with Client(endpoint, self.config["model"], key_env="AES_PROPOSER_API_KEY", timeout=120) as proposer:
                 if loop.bottleneck is not None:
                     pending = self._assignments(
                         loop.step, "bottleneck",

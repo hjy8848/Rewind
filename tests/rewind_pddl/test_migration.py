@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from os import environ
 from types import SimpleNamespace
 
 import pytest
@@ -89,6 +90,18 @@ async def test_episode_starts_and_stateless_turns(task):
     assert all([m["role"] for m in prompt] == ["system", "user"] for prompt in first.prompts)
     assert "executed" in first.prompts[1][1]["content"]
     assert "Recent actions (oldest first):\nnone" in second.prompts[0][1]["content"]
+
+
+async def test_autoplanbench_episode_from_oracle_state(task):
+    if not environ.get("VAL"):
+        pytest.skip("Set VAL to the AutoPlanBench validator directory")
+    pytest.importorskip("llm_planning.raw_pddl_input.raw_pddl_env")
+    cfg = EpisodeConfig(executor="autoplanbench", deadend_check=False)
+    client = FakeClient(["<actions>(move a b)</actions>", "<actions>(move b c)</actions>"])
+    episode = await run_episode(task, 1, client, cfg, 1)
+    assert (episode.reward, episode.n_actions, episode.illegal_actions) == (1.0, 2, 1)
+    assert "(at b)" in client.prompts[0][1]["content"]
+    assert "(move a b) illegal" in client.prompts[1][1]["content"]
 
 
 @pytest.mark.parametrize(("answers", "outcome", "reward"), [

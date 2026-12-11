@@ -6,10 +6,12 @@ from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 from math import ceil
 from random import Random
+from typing import Literal
 
 from autoenvscaling.trajectories.schema import SolverTrajectory, Turn
 
 from .. import planner
+from ..pddl import autoplanbench
 from ..pddl.executor import Executor
 from ..pddl.obfuscate import (
     build_symbols,
@@ -35,6 +37,7 @@ class EpisodeConfig:
     deadend_check_every: int = 3
     obfuscate: bool = False
     thinking: bool = True
+    executor: Literal["native", "autoplanbench"] = "native"
 
 
 @dataclass
@@ -63,8 +66,17 @@ class PDDLTrajectory:
 
 async def run_episode(task: PDDLTask, k: int, client, cfg: EpisodeConfig, seed: int, *,
                       symbol_seed: int | None = None, plan_check=None) -> PDDLTrajectory:
-    executor = Executor(task.model, task.problem)
     state = task.state_at(k)
+    if cfg.executor == "autoplanbench":
+        with autoplanbench.open_environment(task.model, task.problem, state) as environment:
+            return await _run_episode(task, k, client, cfg, seed, state, symbol_seed, plan_check, environment)
+    if cfg.executor != "native":
+        raise ValueError(f"Unknown PDDL executor: {cfg.executor}")
+    return await _run_episode(task, k, client, cfg, seed, state, symbol_seed, plan_check, None)
+
+
+async def _run_episode(task, k, client, cfg, seed, state, symbol_seed, plan_check, environment):
+    executor = Executor(task.model, task.problem)
     digest = sha256(json.dumps(sorted(state)).encode()).hexdigest()
     result = PDDLTrajectory(f"{task.task_id}@k{k}@{seed}", task.task_id, client.model, 0.0, k, digest)
     mapping = (build_symbols(task.model, task.problem, seed if symbol_seed is None else symbol_seed,
@@ -77,8 +89,9 @@ async def run_episode(task: PDDLTask, k: int, client, cfg: EpisodeConfig, seed: 
     budget = max(10, ceil(cfg.budget_factor * (task.n_steps - k)))
     recent: list[str] = []
     executed = 0
+    reached = executor.goal_reached(state) if environment is None else environment.completed
 
-    while budget > 0 and not executor.goal_reached(state):
+    while budget > 0 and not reached:
         shown = obfuscate_state(state, mapping) if mapping else state
         prompt = [{"role": "system", "content": system},
                   {"role": "user", "content": user_prompt(visible_problem, shown, recent, budget)}]
@@ -101,22 +114,26 @@ async def run_episode(task: PDDLTask, k: int, client, cfg: EpisodeConfig, seed: 
             if mapping and (shown_action[0] not in mapping.actions.values()
                             or any(arg not in mapping.objects.values() for arg in shown_action[1:])):
                 reason = "unknown action or object"
-            else:
+            elif environment is None:
                 reason = executor.check(state, action)
+                if reason is None:
+                    state = executor.apply(state, action)
+                    reached = executor.goal_reached(state)
+            else:
+                state, reason, reached = await asyncio.to_thread(autoplanbench.step, environment, state, action)
             budget -= 1
             result.n_actions += 1
             if reason:
                 result.illegal_actions += 1
                 if mapping and reason != "unknown action or object":
                     # Report the legality against the names that appeared in the prompt.
-                    reason = Executor(visible_domain, visible_problem).check(shown, shown_action)
+                    reason = Executor(visible_domain, visible_problem).check(shown, shown_action) or "not applicable"
                 feedback.append(f"{atom(shown_action)} illegal: {reason}")
                 break
-            state = executor.apply(state, action)
             shown = obfuscate_state(state, mapping) if mapping else state
             executed += 1
             feedback.append(f"{atom(shown_action)} executed")
-            if executor.goal_reached(state):
+            if reached:
                 break
             if cfg.deadend_check and executed % cfg.deadend_check_every == 0:
                 check = plan_check or planner.solve_from_state
@@ -134,6 +151,6 @@ async def run_episode(task: PDDLTask, k: int, client, cfg: EpisodeConfig, seed: 
             break
 
     result.goal_fraction_end = executor.goal_fraction(state)
-    if executor.goal_reached(state):
+    if reached:
         result.reward, result.outcome = 1.0, "success"
     return result

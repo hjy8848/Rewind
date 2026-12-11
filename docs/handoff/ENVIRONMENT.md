@@ -47,6 +47,7 @@ Shared operational notes across agents. **Never commit API keys or secrets here.
 
 ## 4. Lab GPU / NPU Notes
 - **`npu-29` vLLM (`127.0.0.1:18529`, `Qwen/Qwen3.5-9B`)**: Returned `400 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser` unless vLLM is launched with auto tool choice enabled.
+- **Run model jobs on the server**: Launch the request runner on the inference node and call its local vLLM endpoint. Store resumable results on the node and use short SSH connections to submit jobs and retrieve results. The `npu30971` PDDL calibration resumed on the node after a laptop SSH tunnel disconnected during long generations.
 
 ## 5. Training & Inference Architecture Notes
 - **Miles bridge rollout data** stores conversation turns. Miles re-tokenizes them and computes behavior log probabilities on the current actor, so training reuses calibration trajectories only when the policy version matches.

@@ -23,7 +23,7 @@ class InferenceError(RuntimeError):
 
 class Client:
     def __init__(self, url: str, model: str, *, key_env: str = "AES_SOLVER_API_KEY",
-                 concurrency: int = 256, timeout: float = 120):
+                 concurrency: int = 256, timeout: float = 1200):
         self.model = model
         self._url = url.rstrip("/") + "/chat/completions"
         self._gate = asyncio.Semaphore(concurrency)

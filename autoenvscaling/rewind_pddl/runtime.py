@@ -69,6 +69,8 @@ class Rollouts:
 
     async def one(self, task, k, client, cfg, *, phase, seed, symbol_seed, scope):
         key = f"{scope}:{task.task_id}:{k}:{seed}"
+        if cfg.executor != "native" or cfg.max_tokens_per_turn != 2048:
+            key += f":{cfg.executor}:{cfg.max_tokens_per_turn}"
         if key in self._rows:
             return PDDLTrajectory(**self._rows[key]["trajectory"])
         def check(domain, problem, state):
