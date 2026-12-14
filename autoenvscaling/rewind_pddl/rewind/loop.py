@@ -192,32 +192,86 @@ class PDDLLoop:
                     entry.calibrated = True
                     entry.k0_rate = mean
                     entry.would_b1_admit = 0.25 <= mean <= 0.75
+                    retired = False
                     if mean > 0.75:
+                        verdict = "too_easy"
+                        retired = True
                         self.pool.retire(entry.task_id)
                         self.pool.promote()
                     elif mean < 0.25:
                         if self.cfg.mode == "b1":
+                            verdict = "too_hard"
+                            retired = True
                             self.pool.retire(entry.task_id)
                             self.pool.promote()
                         else:
                             starts = [s for s in state.startable_k if s > 0]
                             if starts:
+                                verdict = "searching_k"
+                                entry.searching_k = True
+                                entry.search_groups = 0
                                 state.k_star = starts[len(starts) // 2]
                                 state.initial_k_star = state.k_star
                                 state.pending_probe_k = None
                             else:
+                                verdict = "unrecoverable"
+                                retired = True
                                 self.pool.retire(entry.task_id)
                                 self.pool.promote()
                     else:
+                        verdict = "in_band"
                         self.staircase.update_after_group(state, step, k, primary, scored)
+                    cal_record = {
+                        "step": step,
+                        "task_id": entry.task_id,
+                        "mode": self.cfg.mode,
+                        "k0_mean": mean,
+                        "would_b1_admit": entry.would_b1_admit,
+                        "verdict": verdict,
+                        "retired": retired,
+                    }
+                    append_jsonl(self.out / "online_calibration.jsonl", cal_record, fsync=True)
+                    if entry.assignment_id is not None:
+                        append_jsonl(self.out / "generated_task_audit.jsonl", {
+                            "assignment_id": entry.assignment_id,
+                            "step": step,
+                            "task_id": entry.task_id,
+                            "mode": self.cfg.mode,
+                            "k0_mean": mean,
+                            "would_b1_admit": entry.would_b1_admit,
+                            "k_star": state.k_star,
+                            "verdict": verdict,
+                            "retired": retired,
+                        }, fsync=True)
+                elif self.cfg.online_calibration and entry.searching_k:
+                    # Still in online start-finding phase: ends permanently on first group with any success.
+                    if max(scored) > 0.0:
+                        entry.searching_k = False
+                        state.initial_k_star = state.k_star
+                        self.staircase.update_after_group(state, step, k, primary, scored)
+                    else:
+                        entry.search_groups += 1
+                        easier = [s for s in state.startable_k if s > state.k_star]
+                        if not easier or entry.search_groups >= 4:
+                            entry.searching_k = False
+                            self.pool.retire(entry.task_id)
+                            self.pool.promote()
+                            append_jsonl(self.out / "online_calibration.jsonl", {
+                                "step": step,
+                                "task_id": entry.task_id,
+                                "mode": self.cfg.mode,
+                                "k0_mean": entry.k0_rate,
+                                "would_b1_admit": entry.would_b1_admit,
+                                "verdict": "unrecoverable",
+                                "search_groups": entry.search_groups,
+                                "retired": True,
+                            }, fsync=True)
+                        else:
+                            state.k_star = easier[len(easier) // 2]
+                            state.initial_k_star = state.k_star
+                            state.pending_probe_k = None
                 else:
                     self.staircase.update_after_group(state, step, k, primary, scored)
-                    if (self.cfg.online_calibration and self.cfg.mode != "b1"
-                            and primary and max(scored) == 0.0 and state.startable_k):
-                        easier = [s for s in state.startable_k if s > state.k_star]
-                        if easier:
-                            state.k_star = easier[len(easier) // 2]
-                            state.pending_probe_k = None
                 entry.exposures += 1
                 if k == 0:
                     entry.k0_rate = sum(scored) / len(scored)
@@ -339,7 +393,10 @@ def load_config(base, condition):
     budget = contents.pop("budget")
     proposer = contents.pop("proposer")
     contents["domains"] = tuple(contents["domains"])
-    contents["episode"] = EpisodeConfig(**contents["episode"])
+    ep = dict(contents["episode"])
+    if "stop" in ep and isinstance(ep["stop"], list):
+        ep["stop"] = tuple(ep["stop"])
+    contents["episode"] = EpisodeConfig(**ep)
     contents["staircase"] = StaircaseConfig(**contents["staircase"])
     contents["bottleneck"] = BottleneckConfig(**contents["bottleneck"])
     return LoopConfig(**contents), budget, proposer

@@ -241,3 +241,18 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - **Fair first-group `k=0` calibration**: Uncalibrated tasks enter the pool at `k_star = 0` (`Entry.calibrated = False`), with overflow seed tasks held in `RESERVE`. On their first training group at `k=0`, `Entry.would_b1_admit` is recorded (`0.25 <= mean <= 0.75`), and any group with variance is trained immediately: `>75%` retires (and promotes from `RESERVE`); `<25%` retires under `b1` (preserving original filtering semantics) and shifts `k_star` to the midpoint under `rewind`/`bottleneck` (adapting further forward on `0/8` and walking back toward `0` on `>=75%`).
   - **Background async API+CPU task generation**: Added `Generator.start_background(loop)` + `PDDLLoop._drain_bg_generation()` so DeepSeek API calls and Fast Downward validation run asynchronously alongside NPU training and drain deterministically at step boundaries.
 - **Verification**: Local `pytest tests/ -k "verl or model_proxy or staircase"` passed (`23 passed, 3 skipped`); synced to `npu30971:~/Rewind`.
+
+---
+
+## 2026-12-15 02:25 — Gemini, rewind-phase-2-3 (Bounded `searching_k` start-finding, `would_b1_admit` logging, solver `stop`/`finish_reason`, & unit tests)
+
+- **Bounded online start-finding (`autoenvscaling/rewind_pddl/rewind/{pool.py,loop.py}`)**:
+  - Added `Entry.searching_k` and `Entry.search_groups`. The "0/8 → jump halfway forward" rule now activates **only** during the start-finding phase (from the first `k=0` `<25%` judgment until the first group with any success `max(scored) > 0`), then exits permanently and hands full control to the original staircase.
+  - Added `unrecoverable` retirement + `RESERVE` promotion if the last startable `k` scores `0/8` or 4 search groups have zero success.
+  - Logged `would_b1_admit` (`task_id`, `k0_mean`, `mode`, `verdict`, `retired`) immediately on first `k=0` judgment to both `out/online_calibration.jsonl` and (for generated tasks) `out/generated_task_audit.jsonl`, preserving the record after retirement.
+- **Solver stop-sequence & `finish_reason` (`autoenvscaling/rewind_pddl/solver/{client.py,episode.py}`)**:
+  - Added `EpisodeConfig.stop: tuple[str, ...] = ()` (TOML list converted to tuple in `load_config`), passed `"stop"` in `Client.complete()`, recorded `finish_reason` on `Completion` and each trajectory turn, and re-attached `"</actions>"` when stripped by vLLM on stop match.
+- **Tests (`tests/rewind_pddl/test_online_calibration.py`)**:
+  - Added 5 unit tests covering identical `k=0` first group across `b1`/`rewind`/`bottleneck`, B1 retirement & `RESERVE` promotion, REWIND 4-group start-finding & `unrecoverable` retirement, no post-search auto-jump on `0/8`, and `Client` `stop`/`finish_reason` handling.
+  - Verification: local `.venv/bin/pytest tests/rewind_pddl/` passed (`28 passed, 6 skipped`); `npu30971` `pytest tests/rewind_pddl/` passed (`14 passed, 20 skipped`, covering AutoPlanBench/VAL/Fast Downward); local full `.venv/bin/pytest tests/ -q` reported `514 passed, 25 skipped, 1 failed` (the 1 failure is pre-existing macOS `tests/test_proposer_episode.py::test_rewind_episode_caps_solver_tool_and_accounts_recovered_logs`).
+- **Next step**: Launch fresh 200-step PDDL Bottleneck RL on `npu30971` with `thinking=false`, `stop=["</actions>"]`, `max_tokens_per_turn=1024`, and `online_calibration=true`.

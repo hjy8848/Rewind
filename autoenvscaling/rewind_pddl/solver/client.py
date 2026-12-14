@@ -15,6 +15,7 @@ class Completion:
     reasoning_tokens: int = 0
     cost_usd: float = 0.0
     reasoning: str = ""
+    finish_reason: str = ""
 
 
 class InferenceError(RuntimeError):
@@ -37,11 +38,14 @@ class Client:
         await self._http.aclose()
 
     async def complete(self, messages: list[dict], *, max_tokens: int, temperature: float,
-                       seed: int, thinking: bool | None = None) -> Completion:
+                       seed: int, thinking: bool | None = None,
+                       stop: tuple[str, ...] | list[str] | None = None) -> Completion:
         body = {"model": self.model, "messages": messages, "max_tokens": max_tokens,
-                    "temperature": temperature, "seed": seed}
+                "temperature": temperature, "seed": seed}
         if thinking is not None:
             body["chat_template_kwargs"] = {"enable_thinking": thinking}
+        if stop:
+            body["stop"] = list(stop)
         for attempt in range(3):
             try:
                 async with self._gate:
@@ -56,10 +60,22 @@ class Client:
                 if attempt == 2:
                     raise InferenceError(str(error)) from error
             await asyncio.sleep(2**attempt)
-        message = payload["choices"][0]["message"]
+        choice = payload["choices"][0]
+        message = choice["message"]
+        text = message.get("content") or ""
+        finish_reason = choice.get("finish_reason") or ""
+        stop_reason = choice.get("stop_reason")
+        if stop:
+            if isinstance(stop_reason, str) and stop_reason in stop and not text.endswith(stop_reason):
+                text = text + stop_reason
+            elif "</actions>" in stop and finish_reason == "stop":
+                low = text.lower()
+                if "<actions>" in low and "</actions>" not in low:
+                    text = text + "</actions>"
         usage = payload.get("usage") or {}
         details = usage.get("completion_tokens_details") or {}
-        return Completion(message.get("content") or "", usage.get("prompt_tokens") or 0,
+        return Completion(text, usage.get("prompt_tokens") or 0,
                           usage.get("completion_tokens") or 0, details.get("reasoning_tokens") or 0,
                           float(usage.get("cost") or payload.get("cost") or 0),
-                          message.get("reasoning_content") or message.get("reasoning") or "")
+                          message.get("reasoning_content") or message.get("reasoning") or "",
+                          finish_reason)

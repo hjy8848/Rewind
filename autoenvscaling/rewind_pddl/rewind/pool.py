@@ -22,6 +22,8 @@ class Entry:
     k0_rate: float = 0.5
     calibrated: bool = True
     would_b1_admit: bool | None = None
+    searching_k: bool = False
+    search_groups: int = 0
 
 
 class PDDLPool:

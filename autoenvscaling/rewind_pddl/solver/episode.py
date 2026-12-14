@@ -38,6 +38,7 @@ class EpisodeConfig:
     obfuscate: bool = False
     thinking: bool = True
     executor: Literal["native", "autoplanbench"] = "native"
+    stop: tuple[str, ...] = ()
 
 
 @dataclass
@@ -96,9 +97,12 @@ async def _run_episode(task, k, client, cfg, seed, state, symbol_seed, plan_chec
         prompt = [{"role": "system", "content": system},
                   {"role": "user", "content": user_prompt(visible_problem, shown, recent, budget)}]
         try:
+            kwargs = {"thinking": cfg.thinking}
+            if cfg.stop:
+                kwargs["stop"] = cfg.stop
             answer = await client.complete(prompt, max_tokens=cfg.max_tokens_per_turn,
                                            temperature=cfg.temperature, seed=rng.randrange(2**31),
-                                           thinking=cfg.thinking)
+                                           **kwargs)
         except InferenceError:
             result.reward = None
             result.outcome = "infra_error"
@@ -146,7 +150,8 @@ async def _run_episode(task, k, client, cfg, seed, state, symbol_seed, plan_chec
             feedback = [*feedback, f"ignored {dropped} action(s) beyond the turn limit"]
         raw_answer = f"<think>\n{answer.reasoning}\n</think>\n\n{answer.text}" if answer.reasoning else answer.text
         result.turns.append({"messages": [*prompt, {"role": "assistant", "content": raw_answer}],
-                             "actions": actions, "feedback": feedback, "usage": asdict(answer)})
+                             "actions": actions, "feedback": feedback, "usage": asdict(answer),
+                             "finish_reason": answer.finish_reason})
         if result.outcome == "deadend":
             break
 
