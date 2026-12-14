@@ -17,11 +17,14 @@ class ModelProxy:
                  task_service=None, solver: tuple[str, str | None] | None = None,
                  model: str | None = None, solver_model: str | None = None,
                  replicas: tuple[str, ...] = (), request_timeout: float = 180,
-                 trust_env: bool = True):
+                 trust_env: bool = True, extra_body: dict[str, object] | None = None,
+                 max_assistant_turns: int | None = None):
         self._proposers = cycle([self._target(url, key) for url in (upstream, *replicas)])
         self._solver = self._target(*solver) if solver else None
         self._model = model
         self._solver_model = solver_model.removeprefix("openai/") if solver_model else None
+        self._extra_body = dict(extra_body) if extra_body else None
+        self._max_assistant_turns = max_assistant_turns
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(request_timeout, connect=15), verify=ssl.create_default_context(),
             trust_env=trust_env)
@@ -69,13 +72,38 @@ class ModelProxy:
         url, headers = target
         body = await request.read()
         model = self._solver_model if solver_route else self._model
-        if model:
+        payload = None
+        if model or self._extra_body or self._max_assistant_turns is not None:
             try:
                 payload = json.loads(body)
-                if not isinstance(payload, dict) or payload.get("model") != model:
+                if not isinstance(payload, dict):
+                    raise ValueError("payload must be a JSON object")
+                if model and payload.get("model") != model:
                     raise web.HTTPBadRequest(text="Only the configured model is available.")
             except ValueError as exc:
                 raise web.HTTPBadRequest(text="Invalid completion request.") from exc
+        if payload is not None and self._max_assistant_turns is not None:
+            msgs = payload.get("messages")
+            if isinstance(msgs, list) and sum(
+                1 for m in msgs if isinstance(m, dict) and m.get("role") == "assistant"
+            ) >= self._max_assistant_turns:
+                return web.json_response({
+                    "id": "chatcmpl-max-turns",
+                    "object": "chat.completion",
+                    "model": payload.get("model") or model or "",
+                    "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "Reached maximum turn limit."},
+                        "finish_reason": "stop",
+                    }],
+                })
+        if payload is not None and self._extra_body:
+            for k, v in self._extra_body.items():
+                if isinstance(v, dict) and isinstance(payload.get(k), dict):
+                    payload[k] = {**payload[k], **v}
+                else:
+                    payload[k] = v
+            body = json.dumps(payload).encode("utf-8")
         try:
             response = await self._client.send(self._client.build_request(
                 "POST", url, content=body,

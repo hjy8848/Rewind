@@ -19,7 +19,7 @@ from ..data import ipc, manifest
 from ..runtime import Rollouts, make_task, seed_for, write_rows
 from ..solver.client import Client
 from ..solver.episode import EpisodeConfig
-from .calibrate import calibrate
+from .calibrate import Calibration, calibrate
 from .groups import make_group, task_id_from_group
 from .pool import PDDLPool
 from .review import review
@@ -38,6 +38,7 @@ class LoopConfig:
     generation_interval: int = 16
     review_interval: int = 16
     stale_groups: int = 6
+    online_calibration: bool = False
     episode: EpisodeConfig = field(default_factory=EpisodeConfig)
     staircase: StaircaseConfig = field(default_factory=StaircaseConfig)
     bottleneck: BottleneckConfig = field(default_factory=BottleneckConfig)
@@ -94,23 +95,50 @@ class PDDLLoop:
                                             seed=self.cfg.seed, scope=f"{scope}:{self.step}:{phase}")
         return await calibrate(task, draw, mode=self.cfg.mode, policy_version=self.step)
 
-    async def initialize(self, entries, client, *, task_factory=make_task):
-        for entry in entries:
+    def online_admission(self, task) -> Calibration:
+        starts = task.startable_k or [0]
+        if self.cfg.mode == "b1" or len(starts) == 1:
+            k0 = 0
+        else:
+            k0 = starts[len(starts) // 2]
+        return Calibration(
+            k_star=k0, verdict="online_admitted", would_b1_admit=(k0 == 0),
+            probes=[], first_group=[], policy_version=self.step,
+        )
+
+    async def initialize(self, entries, client, *, task_factory=make_task, concurrency: int = 32):
+        sem = asyncio.Semaphore(max(1, concurrency))
+        admit_lock = asyncio.Lock()
+
+        async def _worker(entry):
             if not self.pool.open_slots() or self.ledger.should_stop():
-                break
-            with manifest.process_mode("train"):
-                task = await task_factory(self.pool.data, entry, self.ledger)
-            if task is None or task.task_id in self.pool.entries:
-                continue
-            result = await self.calibrate_candidate(task, client, scope="seed")
-            if result.admitted:
-                self.pool.admit(task, result)
-            self.save()
+                return
+            async with sem:
+                if not self.pool.open_slots() or self.ledger.should_stop():
+                    return
+                with manifest.process_mode("train"):
+                    task = await task_factory(self.pool.data, entry, self.ledger)
+                if task is None or task.task_id in self.pool.entries:
+                    return
+                if self.cfg.online_calibration:
+                    result = self.online_admission(task)
+                else:
+                    try:
+                        result = await self.calibrate_candidate(task, client, scope="seed")
+                    except Exception as exc:
+                        print(f"[initialize] skipping {task.task_id}: {type(exc).__name__}: {exc}", flush=True)
+                        return
+                async with admit_lock:
+                    if result.admitted and self.pool.open_slots():
+                        self.pool.admit(task, result)
+                        self.save()
+
+        await asyncio.gather(*(_worker(e) for e in entries))
         self.initialized = True
         self.save()
 
-    async def collect(self, client, step):
-        rng = Random(seed_for(self.cfg.seed, "train", step))
+    async def collect(self, client, step, *, attempt: int = 0):
+        rng = Random(seed_for(self.cfg.seed, "train", step, attempt) if attempt else seed_for(self.cfg.seed, "train", step))
         priorities = self.bottleneck.priority_tasks if self.bottleneck else None
         slots = self.bottleneck.cfg.priority_slots_per_batch if self.bottleneck else 0
         groups, seen = [], set()
@@ -145,6 +173,12 @@ class PDDLLoop:
                     continue
                 probe = not primary and state.pending_probe_k == k
                 self.staircase.update_after_group(state, step, k, primary, scored)
+                if (self.cfg.online_calibration and self.cfg.mode != "b1"
+                        and primary and max(scored) == 0.0 and state.startable_k):
+                    easier = [s for s in state.startable_k if s > state.k_star]
+                    if easier:
+                        state.k_star = easier[len(easier) // 2]
+                        state.pending_probe_k = None
                 entry.exposures += 1
                 if k == 0:
                     entry.k0_rate = sum(scored) / len(scored)
@@ -201,10 +235,16 @@ class PDDLLoop:
             handle = await self.trainer.acquire()
             next_step = self.step + 1
             if not self.pending:
+                max_tries = 4 if self.cfg.online_calibration else 1
                 with self.ledger.measure("train"):
                     async with self.client_factory(handle.endpoint) as client:
-                        self.pending = await self.collect(client, next_step)
+                        for attempt in range(max_tries):
+                            self.pending = await self.collect(client, next_step, attempt=attempt)
+                            if self.pending or self.ledger.should_stop():
+                                break
                 if not self.pending:
+                    if self.ledger.should_stop():
+                        break
                     raise RuntimeError(f"No group with reward variance at step {next_step}")
                 self.save()
             self.trainer.solver_step = next_step

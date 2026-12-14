@@ -27,9 +27,16 @@ def admission_instruction(mode):
             "states of the reference plan and admit the task if a start has a 25%–75% success rate.")
 
 
-def ordinary_prompt(parent, assignment, mode, attempts):
+def ordinary_prompt(parent, assignment, mode, attempts, *, plan_len_min: int = 5, plan_len_max: int = 80):
     trimmed = [trial["turns"][-4:] for trial in attempts[-2:]]
-    return f"""Write ONE new planning problem for the same domain. Output its PDDL inside <problem></problem>.
+    target_min = max(plan_len_min, 6)
+    target_max = min(plan_len_max, 25)
+    return f"""Write ONE new valid PDDL planning problem for the same domain.
+
+Requirements:
+- Make the problem non-trivial: its shortest valid plan MUST have between {plan_len_min} and {plan_len_max} actions (aim for {target_min}–{target_max} actions; do NOT create trivial 2–4 step problems).
+- Change objects, initial layout, or goals so it does not duplicate the parent problem.
+- Output EXACTLY ONE `<problem>...</problem>` block containing ONLY the raw PDDL `(define (problem ...) ...)` text (no markdown code fences inside, no second `<problem>` tag anywhere in your response).
 
 Domain:
 {parent.model.source}
@@ -123,9 +130,13 @@ class Generator:
             groups = loop.bottleneck.probe_rollouts[parent.task_id, assignment.extra["k_b"]]
             attempts = [trial["turns"][-12:] for group in groups for trial in
                         [item for item in group if item["reward"] == 0][:2]]
-            prompt = exercise_prompt(parent, assignment, attempts)
+            prompt = exercise_prompt(parent, assignment, attempts,
+                                     plan_len_min=self.config.get("plan_len_min", 5),
+                                     plan_len_max=self.config.get("plan_len_max", 80))
         else:
-            prompt = ordinary_prompt(parent, assignment, loop.cfg.mode, parent_entry.recent_failures)
+            prompt = ordinary_prompt(parent, assignment, loop.cfg.mode, parent_entry.recent_failures,
+                                     plan_len_min=self.config.get("plan_len_min", 5),
+                                     plan_len_max=self.config.get("plan_len_max", 80))
         feedback = ""
         total_cost = 0.0
         for revision in range(self.config["max_revisions"] + 1):
@@ -163,9 +174,12 @@ class Generator:
                     )
                     if bottleneck_id and segment_solves(task, parent, assignment):
                         raise Rejected("The original parent segment solves the proposed exercise")
-                result = await loop.calibrate_candidate(task, solver, scope=key)
-                if not result.admitted:
-                    raise Rejected(f"Solver calibration: {result.verdict}, probes={result.probes}")
+                if loop.cfg.online_calibration:
+                    result = loop.online_admission(task)
+                else:
+                    result = await loop.calibrate_candidate(task, solver, scope=key)
+                    if not result.admitted:
+                        raise Rejected(f"Solver calibration: {result.verdict}, probes={result.probes}")
             except Rejected as exc:
                 error = str(exc)
             identity = (assignment.assignment_id, sample, revision)

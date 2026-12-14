@@ -20,9 +20,17 @@ _ASSISTANT = "<|im_start|>assistant\n"
 _END = "<|im_end|>"
 
 
-def encode_row(tokenizer, row, max_tokens):
+def encode_row(tokenizer, row, max_tokens, *, disable_thinking: bool = False):
     messages = row["messages"]
-    rendered = tokenizer.apply_chat_template(messages, tools=row.get("tools"), tokenize=False)
+    if disable_thinking:
+        try:
+            rendered = tokenizer.apply_chat_template(
+                messages, tools=row.get("tools"), tokenize=False, enable_thinking=False
+            )
+        except TypeError:
+            rendered = tokenizer.apply_chat_template(messages, tools=row.get("tools"), tokenize=False)
+    else:
+        rendered = tokenizer.apply_chat_template(messages, tools=row.get("tools"), tokenize=False)
     spans = []
     cursor = 0
     while (header := rendered.find(_ASSISTANT, cursor)) != -1:
@@ -45,12 +53,12 @@ def encode_row(tokenizer, row, max_tokens):
     return ids[:split], ids[split:], response_mask
 
 
-def training_batch(tokenizer, rows, *, max_tokens, ranks):
+def training_batch(tokenizer, rows, *, max_tokens, ranks, disable_thinking: bool = False):
     """Return the veRL tensor fields, plus real groups with a policy gradient."""
     samples = []
     group_ids = {}
     for row in rows:
-        encoded = encode_row(tokenizer, row, max_tokens)
+        encoded = encode_row(tokenizer, row, max_tokens, disable_thinking=disable_thinking)
         if encoded is not None:
             prompt, response, mask = encoded
             samples.append((prompt, response, mask, row["advantage"]))
@@ -84,7 +92,8 @@ def training_batch(tokenizer, rows, *, max_tokens, ranks):
 
 
 def run_updates(trainer, control_dir: Path, *, model, max_tokens, ranks, token_budget=None,
-                router_host="127.0.0.1", router_port=None):
+                router_host="127.0.0.1", router_port=None, save_freq: int = 1,
+                disable_thinking: bool = False, max_turns: int | None = None):
     trainer.global_steps = 0
     trainer._load_checkpoint()
     trainer.checkpoint_manager.update_weights(trainer.global_steps)
@@ -96,12 +105,15 @@ def run_updates(trainer, control_dir: Path, *, model, max_tokens, ranks, token_b
         with urlopen(f"http://{addresses[0]}/v1/models", timeout=10) as response:
             [available] = json.load(response)["data"]
         model = available["id"]
-    with rollout_router(addresses, model, router_host, router_port) as router_url:
+    with rollout_router(addresses, model, router_host, router_port,
+                        disable_thinking=disable_thinking, max_turns=max_turns) as router_url:
         print(f"Rewind rollout URL {router_url} serves {len(addresses)} veRL replicas", flush=True)
-        _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, token_budget)
+        _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, token_budget,
+                     save_freq=save_freq, disable_thinking=disable_thinking)
 
 
-def _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, token_budget):
+def _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, token_budget, *,
+                 save_freq: int = 1, disable_thinking: bool = False):
     import torch
     from verl import DataProto
     from verl.utils.metric import reduce_metrics
@@ -115,7 +127,10 @@ def _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, tok
         if step != index + 1 or any(row["role"] != "solver" for row in rows):
             raise ValueError(f"veRL expected solver step {index + 1}, got {step}")
         started = monotonic()
-        fields, group_ids = training_batch(trainer.tokenizer, rows, max_tokens=max_tokens, ranks=ranks)
+        fields, group_ids = training_batch(
+            trainer.tokenizer, rows, max_tokens=max_tokens, ranks=ranks,
+            disable_thinking=disable_thinking,
+        )
         lengths = [sum(mask) for mask in fields["attention_mask"]]
         tokens = sum(lengths)
         if token_budget is not None and tokens > token_budget:
@@ -140,7 +155,8 @@ def _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, tok
         pending = update_receipt_path(control_dir, index).with_suffix(".pending")
         write_jsonl_atomic(pending, [{"update_index": index, "step": step, "group_ids": group_ids}])
         save_started = monotonic()
-        trainer._save_checkpoint()
+        if save_freq > 0 and (step % save_freq == 0 or step == trainer.total_training_steps):
+            trainer._save_checkpoint()
         publish_started = monotonic()
         trainer.checkpoint_manager.update_weights(step)
         confirm_training_update(control_dir, index)

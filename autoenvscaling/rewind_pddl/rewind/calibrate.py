@@ -3,11 +3,17 @@
 from dataclasses import dataclass
 from statistics import fmean, pstdev
 
-from autoenvscaling.rewind.calibration.calibrator import coarse_grid
-
 from ..solver.episode import PDDLTrajectory
 
 LOW, HIGH, MIN_STD, MARGIN = 0.25, 0.75, 0.1, 0.15
+
+
+def coarse_grid(starts: list[int], n_steps: int) -> list[int]:
+    if len(starts) <= 4:
+        return starts
+    grid = {min(starts, key=lambda k: abs(k - n_steps * fraction))
+            for fraction in (0.25, 0.5, 0.75)}
+    return sorted(grid | {starts[-1]})
 
 
 @dataclass

@@ -24,6 +24,10 @@ def main(argv=None):
     parser.add_argument("--rollout-tp", type=int, default=1, help="Tensor parallel size per rollout replica")
     parser.add_argument("--router-host", default="127.0.0.1", help="Worker router bind address")
     parser.add_argument("--router-port", type=int, help="Fixed worker router port for a tunnel")
+    parser.add_argument("--save-freq", type=int, default=1, help="Save checkpoint every N steps (default 1)")
+    parser.add_argument("--disable-thinking", action="store_true",
+                        help="Inject chat_template_kwargs.enable_thinking=false on rollout and training")
+    parser.add_argument("--max-turns", type=int, help="Hard cap on assistant turns per episode in rollout router")
     parser.add_argument("--lr", type=float, default=1e-6)
     parser.add_argument("--set", dest="overrides", action="append", default=[], help="veRL Hydra override")
     args = parser.parse_args(argv)
@@ -76,7 +80,9 @@ def launch(args):
                 trainer.init_workers()
                 run_updates(trainer, args.bridge_dir.resolve(), model=args.served_model,
                             max_tokens=args.max_tokens, ranks=args.devices, token_budget=args.token_budget,
-                            router_host=args.router_host, router_port=args.router_port)
+                            router_host=args.router_host, router_port=args.router_port,
+                            save_freq=args.save_freq, disable_thinking=args.disable_thinking,
+                            max_turns=args.max_turns)
             finally:
                 trainer._shutdown_dump_executor()
 
@@ -92,8 +98,14 @@ def launch(args):
     device = args.device
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "npu"
+    override_keys = {item.lstrip("+~").split("=", 1)[0] for item in args.overrides}
     with open_dict(config):
         config.trainer.device = device
+        if device == "npu":
+            if "actor_rollout_ref.actor.use_torch_compile" not in override_keys:
+                config.actor_rollout_ref.actor.use_torch_compile = False
+            if "actor_rollout_ref.rollout.enforce_eager" not in override_keys:
+                config.actor_rollout_ref.rollout.enforce_eager = True
         config.trainer.nnodes = 1
         config.trainer.n_gpus_per_node = args.devices
         config.trainer.total_training_steps = args.steps

@@ -214,3 +214,21 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - `pytest -q` passed with 511 tests and 24 skips. AutoPlanBench agreed with the native executor on 494 oracle action transitions from 80 sampled starts across five domains.
 - The separate frozen-Solver pilot used Qwen3-8B with thinking disabled and a 4096-token cap. The npu30971 controller ran the same 20 IPC training tasks, four starts per task and four repeats, at concurrency 64. All 320 rollouts scored in 208.3 s. Success was 22/320, with 0/80 at `k=0`. Six of 20 hard tasks had a later start in the 25%–75% band and seven had any later success. The executor rejected 3,532/4,674 action attempts. The pilot performed no RL and used the training split.
 - Pilot artifacts are in `npu30971:~/runs/pddl-apb-4096-off-pPwRvB/`. Confirm the shared thinking setting and token cap for all three conditions before starting a live veRL smoke update.
+
+---
+
+## 2026-12-15 02:00 — Gemini, rewind-phase-2-3 (Ascend veRL fixes, PDDL 80-step findings & online calibration)
+
+- **veRL & proxy improvements**:
+  - `autoenvscaling/training/verl/{__main__.py,worker.py,router.py}` and `autoenvscaling/sandbox/model_proxy.py`: Added `--save-freq` (default 1; saves every N steps + final step), `--disable-thinking` (injects `chat_template_kwargs.enable_thinking=false` on rollout and `enable_thinking=False` in training chat template), and `--max-turns` hard assistant-turn cap in `ModelProxy`.
+  - Defaulted `actor_rollout_ref.actor.use_torch_compile=False` and `actor_rollout_ref.rollout.enforce_eager=True` when `device == "npu"` (unless explicitly overridden via `--set`) to prevent Ascend 910B3 `torch._inductor` / HCCL hangs under `use_dynamic_bsz=True`.
+- **PDDL runtime, proposer & online calibration**:
+  - `autoenvscaling/rewind_pddl/{evaluate.py,rewind/calibrate.py}`: Removed top-level transitive `harbor` imports so PDDL evaluation and training run cleanly on NPU environments without `harbor`.
+  - `autoenvscaling/rewind_pddl/generation/{proposer.py,exercises.py}`: Tightened `ordinary_prompt` and `exercise_prompt` to enforce a single `<problem>...</problem>` block and `plan_len_min..plan_len_max` plan lengths (addressing 441/666 proposer rejections in the 80-step run: 161 tag errors + 280 trivial 2–4 step plans).
+  - `autoenvscaling/rewind_pddl/rewind/loop.py`: Parallelized `initialize()` with a rolling `Semaphore(32)` + per-task error skip, and added opt-in `online_calibration: bool = False` (when `true`, skips offline calibration rollouts on seed and generated tasks, admits at `k=0` for B1 or `k=L//2` for REWIND/Bottleneck, adapts `k*` forward online on `0/8` groups, and retries empty variance draws up to 4×).
+- **80-step PDDL Bottleneck run summary (`npu30971:~/runs/pddl-bottleneck-continue-T1S56Y/`)**:
+  - Completed 80 steps on 8× Ascend 910B3 (`Qwen/Qwen3-8B`, thinking off, 4096 cap, `--save-freq 20`, `use_remove_padding=True`, `use_dynamic_bsz=True`); per-step NPU update ~20–38s (`log_prob` 4–8s, `actor` 12–27s, `publish` 3.6s).
+  - Budget breakdown (244.9 GPU-h ≈ 30.6h wall): `calibrate` 51.2% (15.7h), `train` 33.4% (10.2h), `propose` 9.7% (3.0h), `validate` 5.7% (1.8h).
+  - Eval results: 20-task pilot `k=0` `0/80 -> 21/80 (26.3%)`, all starts `22/320 -> 109/320 (34.1%)`; frozen 50-task holdout (`pddl-holdout80-TPSjm7`, 4096 cap) `0.5% -> 4.5%` (8 wins / 0 losses, 95% CI `[+1.5, +6.5] pp`, goal progress `2.8% -> 13.0%`, 189/200 hit 4096 output cap).
+- **Tests**: Local `pytest tests/ -k "verl or model_proxy"` 10 passed, 3 skipped; `npu30971` verified clean imports for updated PDDL modules.
+- **Next step**: Run matched B1 / REWIND / Bottleneck PDDL arms with `online_calibration = true`, higher output token cap (e.g. 12288), and the tightened proposer prompts.

@@ -8,7 +8,6 @@ from dataclasses import replace
 from pathlib import Path
 from statistics import fmean
 
-from autoenvscaling.rewind.evaluation.tb21_runner import paired_bootstrap_ci
 from autoenvscaling.rewind.ledger import BudgetLedger
 
 from .data import ipc, manifest
@@ -87,6 +86,8 @@ async def evaluate(args) -> None:
 
 
 def compare(left: Path, right: Path, seed: int) -> dict:
+    from autoenvscaling.rewind.evaluation.tb21_runner import paired_bootstrap_ci
+
     def groups(path):
         result = {}
         for line in path.read_text().splitlines():

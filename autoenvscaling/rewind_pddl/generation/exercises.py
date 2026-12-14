@@ -18,10 +18,12 @@ def assignment_builder(record, _parent_dir):
                              "k_star_full_success_rate": record.k_star_full_success_rate})
 
 
-def exercise_prompt(parent, assignment, attempts):
+def exercise_prompt(parent, assignment, attempts, *, plan_len_min: int = 5, plan_len_max: int = 80):
     k_b, k_star = assignment.extra["k_b"], assignment.extra["k_star"]
     before, after = parent.state_at(k_b), parent.state_at(k_star)
     actions = "\n".join(atom(action) for action in parent.plan[k_b:k_star])
+    target_min = max(plan_len_min, 6)
+    target_max = min(plan_len_max, 20)
     return f"""Domain:
 {parent.model.source}
 
@@ -43,10 +45,11 @@ Failed attempts:
 Full successes at the bottleneck: {assignment.extra["k_b_full_successes"]}
 Success rate at the easier start: {assignment.extra["k_star_full_success_rate"]}
 
-Write ONE new problem for the same domain that trains the capability needed for these actions.
-Start from a modification of the given state: change objects, positions, counts or the goal so that
-the given action sequence does not solve your problem. Keep it focused on this capability; do not
-include the rest of the parent problem. Output the problem inside <problem></problem>."""
+Write ONE new valid PDDL problem for the same domain that trains the capability needed for these actions.
+Requirements:
+- Start from a modification of the given state: change objects, positions, counts or the goal so that the given action sequence does not solve your problem.
+- Keep it focused on this capability, but ensure its shortest valid plan has between {plan_len_min} and {plan_len_max} actions (aim for {target_min}–{target_max} actions; do NOT create trivial 2–4 step problems).
+- Output EXACTLY ONE `<problem>...</problem>` block containing ONLY the raw PDDL `(define (problem ...) ...)` text (no markdown code fences inside, no second `<problem>` tag anywhere in your response)."""
 
 
 def segment_solves(candidate, parent, assignment):
