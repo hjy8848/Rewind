@@ -61,6 +61,7 @@ class PDDLLoop:
         self.initialized = False
         self.pending = []
         self.maintenance = False
+        self._bg_gen_task = None
         if self.snapshot_path.exists():
             [row] = load_jsonl_rows(self.snapshot_path)
             self.step, self.initialized = row["step"], row["initialized"]
@@ -96,25 +97,34 @@ class PDDLLoop:
         return await calibrate(task, draw, mode=self.cfg.mode, policy_version=self.step)
 
     def online_admission(self, task) -> Calibration:
-        starts = task.startable_k or [0]
-        if self.cfg.mode == "b1" or len(starts) == 1:
-            k0 = 0
-        else:
-            k0 = starts[len(starts) // 2]
+        """Admit without offline rollouts; all modes start at k=0 for fair first-group calibration."""
         return Calibration(
-            k_star=k0, verdict="online_admitted", would_b1_admit=(k0 == 0),
+            k_star=0, verdict="online_pending", would_b1_admit=False,
             probes=[], first_group=[], policy_version=self.step,
         )
 
     async def initialize(self, entries, client, *, task_factory=make_task, concurrency: int = 32):
         sem = asyncio.Semaphore(max(1, concurrency))
         admit_lock = asyncio.Lock()
+        # In online_calibration mode, keep extra validated seed tasks in RESERVE so retiring
+        # too_easy/too_hard tasks (especially under B1) immediately promotes fresh tasks.
+        max_seed = max(self.pool.capacity * 4, 256) if self.cfg.online_calibration else self.pool.capacity
 
         async def _worker(entry):
-            if not self.pool.open_slots() or self.ledger.should_stop():
+            if self.ledger.should_stop():
+                return
+            if self.cfg.online_calibration:
+                if len(self.pool.entries) >= max_seed:
+                    return
+            elif not self.pool.open_slots():
                 return
             async with sem:
-                if not self.pool.open_slots() or self.ledger.should_stop():
+                if self.ledger.should_stop():
+                    return
+                if self.cfg.online_calibration:
+                    if len(self.pool.entries) >= max_seed:
+                        return
+                elif not self.pool.open_slots():
                     return
                 with manifest.process_mode("train"):
                     task = await task_factory(self.pool.data, entry, self.ledger)
@@ -129,9 +139,13 @@ class PDDLLoop:
                         print(f"[initialize] skipping {task.task_id}: {type(exc).__name__}: {exc}", flush=True)
                         return
                 async with admit_lock:
-                    if result.admitted and self.pool.open_slots():
-                        self.pool.admit(task, result)
-                        self.save()
+                    if result.admitted:
+                        if self.cfg.online_calibration and len(self.pool.entries) < max_seed:
+                            self.pool.admit(task, result, calibrated=False)
+                            self.save()
+                        elif self.pool.open_slots():
+                            self.pool.admit(task, result)
+                            self.save()
 
         await asyncio.gather(*(_worker(e) for e in entries))
         self.initialized = True
@@ -172,13 +186,38 @@ class PDDLLoop:
                 if not scored:
                     continue
                 probe = not primary and state.pending_probe_k == k
-                self.staircase.update_after_group(state, step, k, primary, scored)
-                if (self.cfg.online_calibration and self.cfg.mode != "b1"
-                        and primary and max(scored) == 0.0 and state.startable_k):
-                    easier = [s for s in state.startable_k if s > state.k_star]
-                    if easier:
-                        state.k_star = easier[len(easier) // 2]
-                        state.pending_probe_k = None
+                mean = sum(scored) / len(scored)
+                if self.cfg.online_calibration and not entry.calibrated:
+                    # First group is always at k=0 for all modes: serves as both calibration and training.
+                    entry.calibrated = True
+                    entry.k0_rate = mean
+                    entry.would_b1_admit = 0.25 <= mean <= 0.75
+                    if mean > 0.75:
+                        self.pool.retire(entry.task_id)
+                        self.pool.promote()
+                    elif mean < 0.25:
+                        if self.cfg.mode == "b1":
+                            self.pool.retire(entry.task_id)
+                            self.pool.promote()
+                        else:
+                            starts = [s for s in state.startable_k if s > 0]
+                            if starts:
+                                state.k_star = starts[len(starts) // 2]
+                                state.initial_k_star = state.k_star
+                                state.pending_probe_k = None
+                            else:
+                                self.pool.retire(entry.task_id)
+                                self.pool.promote()
+                    else:
+                        self.staircase.update_after_group(state, step, k, primary, scored)
+                else:
+                    self.staircase.update_after_group(state, step, k, primary, scored)
+                    if (self.cfg.online_calibration and self.cfg.mode != "b1"
+                            and primary and max(scored) == 0.0 and state.startable_k):
+                        easier = [s for s in state.startable_k if s > state.k_star]
+                        if easier:
+                            state.k_star = easier[len(easier) // 2]
+                            state.pending_probe_k = None
                 entry.exposures += 1
                 if k == 0:
                     entry.k0_rate = sum(scored) / len(scored)
@@ -203,16 +242,45 @@ class PDDLLoop:
         self.save()
         append_jsonl(self.out / "training.jsonl", receipt, fsync=True)
 
+    async def _drain_bg_generation(self, *, wait: bool = False):
+        if self._bg_gen_task is None:
+            return
+        if not wait and not self._bg_gen_task.done():
+            return
+        try:
+            results = await self._bg_gen_task
+        except Exception as exc:
+            print(f"[bg_generate] failed: {type(exc).__name__}: {exc}", flush=True)
+            self._bg_gen_task = None
+            return
+        self._bg_gen_task = None
+        for assignment, sample, bottleneck_id, task, cost in results:
+            if task is not None and task.task_id not in self.pool.entries:
+                self.pool.admit(task, self.online_admission(task),
+                                assignment=assignment, calibrated=False)
+            if bottleneck_id and self.bottleneck is not None:
+                self.bottleneck.on_exercise_result(
+                    bottleneck_id, task.task_id if task else None,
+                    task is not None, sample=sample, step=self.step, api_cost_usd=cost,
+                )
+        self.save()
+
     async def maintain(self):
+        await self._drain_bg_generation(wait=False)
         if self.step % self.cfg.review_interval == 0:
             retired = review(self.pool, mode=self.cfg.mode, stale_groups=self.cfg.stale_groups,
                              bottleneck=self.bottleneck)
+            self.pool.promote()
             append_jsonl(self.out / "review.jsonl", {"step": self.step, "retired": retired}, fsync=True)
         if (self.generate is not None and self.step % self.cfg.generation_interval == 0
                 and self.step < self.cfg.total_steps and not self.ledger.should_stop()):
-            handle = await self.trainer.acquire()
-            async with self.client_factory(handle.endpoint) as client:
-                await self.generate(self, client)
+            if self.cfg.online_calibration and hasattr(self.generate, "start_background"):
+                await self._drain_bg_generation(wait=True)
+                self._bg_gen_task = self.generate.start_background(self)
+            else:
+                handle = await self.trainer.acquire()
+                async with self.client_factory(handle.endpoint) as client:
+                    await self.generate(self, client)
         self.maintenance = False
         self.save()
 
@@ -252,6 +320,13 @@ class PDDLLoop:
                 await self.trainer.submit(handle, self.pending, role="solver")
             self.accept(self.trainer.confirmed_update(handle.update_index))
             await self.maintain()
+        if self._bg_gen_task is not None:
+            self._bg_gen_task.cancel()
+            try:
+                await self._bg_gen_task
+            except BaseException:
+                pass
+            self._bg_gen_task = None
         await self.trainer.close()
 
 

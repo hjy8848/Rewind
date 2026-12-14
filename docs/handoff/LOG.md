@@ -232,3 +232,12 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Eval results: 20-task pilot `k=0` `0/80 -> 21/80 (26.3%)`, all starts `22/320 -> 109/320 (34.1%)`; frozen 50-task holdout (`pddl-holdout80-TPSjm7`, 4096 cap) `0.5% -> 4.5%` (8 wins / 0 losses, 95% CI `[+1.5, +6.5] pp`, goal progress `2.8% -> 13.0%`, 189/200 hit 4096 output cap).
 - **Tests**: Local `pytest tests/ -k "verl or model_proxy"` 10 passed, 3 skipped; `npu30971` verified clean imports for updated PDDL modules.
 - **Next step**: Run matched B1 / REWIND / Bottleneck PDDL arms with `online_calibration = true`, higher output token cap (e.g. 12288), and the tightened proposer prompts.
+
+---
+
+## 2026-12-15 02:15 — Gemini, rewind-phase-2-3 (Fair first-group k=0 online calibration & async background PDDL generation)
+
+- Refined `online_calibration = true` across `autoenvscaling/rewind_pddl/rewind/{pool.py,loop.py}` and `autoenvscaling/rewind_pddl/generation/proposer.py` so all three arms (`b1`, `rewind`, `bottleneck`) remain apples-to-apples fair while eliminating offline calibration overhead:
+  - **Fair first-group `k=0` calibration**: Uncalibrated tasks enter the pool at `k_star = 0` (`Entry.calibrated = False`), with overflow seed tasks held in `RESERVE`. On their first training group at `k=0`, `Entry.would_b1_admit` is recorded (`0.25 <= mean <= 0.75`), and any group with variance is trained immediately: `>75%` retires (and promotes from `RESERVE`); `<25%` retires under `b1` (preserving original filtering semantics) and shifts `k_star` to the midpoint under `rewind`/`bottleneck` (adapting further forward on `0/8` and walking back toward `0` on `>=75%`).
+  - **Background async API+CPU task generation**: Added `Generator.start_background(loop)` + `PDDLLoop._drain_bg_generation()` so DeepSeek API calls and Fast Downward validation run asynchronously alongside NPU training and drain deterministically at step boundaries.
+- **Verification**: Local `pytest tests/ -k "verl or model_proxy or staircase"` passed (`23 passed, 3 skipped`); synced to `npu30971:~/Rewind`.

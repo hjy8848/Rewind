@@ -20,6 +20,8 @@ class Entry:
     trajectory_id: str | None = None
     recent_failures: list[dict] = field(default_factory=list)
     k0_rate: float = 0.5
+    calibrated: bool = True
+    would_b1_admit: bool | None = None
 
 
 class PDDLPool:
@@ -41,7 +43,7 @@ class PDDLPool:
     def open_slots(self) -> int:
         return max(0, self.capacity - len(self.active()))
 
-    def admit(self, task, result, *, assignment=None) -> Entry:
+    def admit(self, task, result, *, assignment=None, calibrated: bool = True) -> Entry:
         if task.task_id in self.held_out or not result.admitted:
             raise ValueError(f"Cannot admit {task.task_id}")
         if task.task_id in self.entries:
@@ -51,7 +53,9 @@ class PDDLPool:
         status = ACTIVE if self.open_slots() or (task.depth and exercises < self.extra_capacity) else RESERVE
         entry = Entry(task.task_id, status, assignment_id=assignment.assignment_id if assignment else None,
                       trajectory_id=task.task_id,
-                      k0_rate=next((probe["mean"] for probe in result.probes if probe["k"] == 0), 0.5))
+                      k0_rate=next((probe["mean"] for probe in result.probes if probe["k"] == 0), 0.5),
+                      calibrated=calibrated,
+                      would_b1_admit=result.would_b1_admit if calibrated else None)
         self.entries[task.task_id], self._tasks[task.task_id] = entry, task
         self.staircase[task.task_id] = StaircaseState(
             task_id=task.task_id, n_steps=task.n_steps, startable_k=task.startable_k,

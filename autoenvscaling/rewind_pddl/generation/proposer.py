@@ -195,9 +195,133 @@ class Generator:
             if not error:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(matches[0].strip() + "\n")
-                pool.admit(task, result, assignment=assignment)
+                pool.admit(task, result, assignment=assignment, calibrated=not loop.cfg.online_calibration)
                 if not bottleneck_id:
                     loop.save()
                 return task, total_cost
             feedback = f"\n\nPrevious submission:\n{saved['text']}\n\nRevise the problem: {error}"
         return None, total_cost
+
+    def start_background(self, loop):
+        """Snapshot assignments on the main loop and run API+CPU generation/validation in background."""
+        import asyncio
+        from random import Random
+
+        cfg = loop.cfg
+        if not self.config["model"]:
+            raise ValueError("Set proposer.model for periodic PDDL generation")
+        endpoint = self.endpoint or environ["AES_PROPOSER_BASE_URL"]
+        step = loop.step
+        rng = Random(seed_for(cfg.seed, "propose", step))
+        work = []
+        if loop.bottleneck is not None:
+            pending = self._assignments(
+                step, "bottleneck",
+                lambda: loop.bottleneck.take_pending(cfg.bottleneck.max_new_per_round),
+            )
+            if any(loop.bottleneck.records[a.assignment_id].status == "pending" for a in pending):
+                resumed = loop.bottleneck.take_pending(cfg.bottleneck.max_new_per_round)
+                if [a.assignment_id for a in resumed] != [a.assignment_id for a in pending]:
+                    raise RuntimeError("Recovered bottleneck schedule differs from saved assignments")
+            loop.save()
+            for assignment in pending:
+                record_id = assignment.extra["bottleneck_id"]
+                parent_entry = loop.pool.entries[assignment.parent_task_id]
+                parent = loop.pool.task(parent_entry)
+                groups = loop.bottleneck.probe_rollouts[parent.task_id, assignment.extra["k_b"]]
+                attempts = [trial["turns"][-12:] for group in groups for trial in
+                            [item for item in group if item["reward"] == 0][:2]]
+                prompt = exercise_prompt(parent, assignment, attempts,
+                                         plan_len_min=self.config.get("plan_len_min", 5),
+                                         plan_len_max=self.config.get("plan_len_max", 80))
+                for sample in range(cfg.bottleneck.exercises_per_bottleneck):
+                    if sample in loop.bottleneck.completed_samples.get(record_id, set()):
+                        continue
+                    work.append((assignment, sample, parent, prompt, record_id))
+
+        def ordinary():
+            active = loop.pool.active()
+            if not active:
+                return
+            for index in range(loop.pool.open_slots()):
+                entry = rng.choice(active)
+                rate = entry.k0_rate
+                direction = "simpler" if rate < 0.25 else "harder" if rate > 75 / 100 else "auto"
+                yield Assignment(f"ordinary-{step}-{index}", entry.task_id, rate,
+                                 direction=direction, domain="pddl")
+
+        for assignment in self._assignments(step, "ordinary", ordinary):
+            if assignment.parent_task_id not in loop.pool.entries:
+                continue
+            parent_entry = loop.pool.entries[assignment.parent_task_id]
+            parent = loop.pool.task(parent_entry)
+            prompt = ordinary_prompt(parent, assignment, cfg.mode, parent_entry.recent_failures,
+                                     plan_len_min=self.config.get("plan_len_min", 5),
+                                     plan_len_max=self.config.get("plan_len_max", 80))
+            work.append((assignment, 0, parent, prompt, None))
+
+        async def _run():
+            results = []
+            with manifest.process_mode("generate"):
+                async with Client(endpoint, self.config["model"], key_env="AES_PROPOSER_API_KEY", timeout=120) as proposer:
+                    for assignment, sample, parent, prompt, bottleneck_id in work:
+                        feedback = ""
+                        total_cost = 0.0
+                        produced = None
+                        for revision in range(self.config["max_revisions"] + 1):
+                            key = f"{assignment.assignment_id}:{sample}:{revision}"
+                            chosen = seed_for(cfg.seed, key)
+                            task_id = f"{parent.domain}/generated-{chosen:010}"
+                            saved = self.saved.get(key)
+                            if saved is None:
+                                messages = [{"role": "user", "content": prompt + feedback}]
+                                with loop.ledger.measure("propose"):
+                                    answer = await proposer.complete(messages, max_tokens=4096,
+                                                                     temperature=1.0, seed=chosen)
+                                saved = {"key": key, **asdict(answer)}
+                                append_jsonl(self.attempts, saved, fsync=True)
+                                self.saved[key] = saved
+                                loop.ledger.record(BudgetEvent(
+                                    timestamp=time(), exp_name=loop.ledger.exp_name, phase="propose", rollouts=1,
+                                    api_prompt_tokens=answer.prompt_tokens,
+                                    api_completion_tokens=answer.completion_tokens,
+                                    api_cost_usd=answer.cost_usd,
+                                ))
+                            total_cost += saved["cost_usd"]
+                            matches = _BLOCK.findall(saved["text"])
+                            task = None
+                            error = ""
+                            try:
+                                if len(matches) != 1:
+                                    raise Rejected("Return exactly one <problem> block")
+                                path = self.out / "problems" / f"{chosen:010}.pddl"
+                                with loop.ledger.measure("validate"):
+                                    task = await self.validation.check(
+                                        matches[0].strip(), parent, loop.pool, task_id=task_id, output=path,
+                                        depth=int(bool(bottleneck_id)), parent_id=bottleneck_id,
+                                    )
+                                    if bottleneck_id and segment_solves(task, parent, assignment):
+                                        raise Rejected("The original parent segment solves the proposed exercise")
+                            except Rejected as exc:
+                                error = str(exc)
+                            identity = (assignment.assignment_id, sample, revision)
+                            if identity not in self.logged:
+                                append_jsonl(self.audit, {
+                                    "assignment_id": assignment.assignment_id, "sample": sample,
+                                    "revision": revision, "step": step, "task_id": task_id,
+                                    "would_b1_admit": None, "k_star": 0 if not error else None,
+                                    "n_steps": task.n_steps if task else None,
+                                    "api_cost_usd": saved["cost_usd"], "failure": error or None,
+                                    "bottleneck_id": bottleneck_id,
+                                }, fsync=True)
+                                self.logged.add(identity)
+                            if not error:
+                                path.parent.mkdir(parents=True, exist_ok=True)
+                                path.write_text(matches[0].strip() + "\n")
+                                produced = task
+                                break
+                            feedback = f"\n\nPrevious submission:\n{saved['text']}\n\nRevise the problem: {error}"
+                        results.append((assignment, sample, bottleneck_id, produced, total_cost))
+            return results
+
+        return asyncio.create_task(_run())
