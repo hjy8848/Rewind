@@ -16,7 +16,7 @@ from autoenvscaling.training.verl.bridge import VerlBridgeTrainer
 from autoenvscaling.trajectories.export import RLGroup, RLSample
 
 from ..data import ipc, manifest
-from ..runtime import Rollouts, make_task, seed_for, write_rows
+from ..runtime import Rollouts, load_task_table, make_task, make_task_from_row, seed_for, write_rows
 from ..solver.client import Client
 from ..solver.episode import EpisodeConfig
 from .calibrate import Calibration, calibrate
@@ -39,6 +39,8 @@ class LoopConfig:
     review_interval: int = 16
     stale_groups: int = 6
     online_calibration: bool = False
+    task_table: str = ""  # frozen short-task table (JSONL with stored plans); empty = whole train manifest
+    parallel_collect: bool = False  # sample max_envs_tried envs at once, settle in sampling order
     episode: EpisodeConfig = field(default_factory=EpisodeConfig)
     staircase: StaircaseConfig = field(default_factory=StaircaseConfig)
     bottleneck: BottleneckConfig = field(default_factory=BottleneckConfig)
@@ -105,49 +107,43 @@ class PDDLLoop:
 
     async def initialize(self, entries, client, *, task_factory=make_task, concurrency: int = 32):
         sem = asyncio.Semaphore(max(1, concurrency))
-        admit_lock = asyncio.Lock()
         # In online_calibration mode, keep extra validated seed tasks in RESERVE so retiring
         # too_easy/too_hard tasks (especially under B1) immediately promotes fresh tasks.
         max_seed = max(self.pool.capacity * 4, 256) if self.cfg.online_calibration else self.pool.capacity
 
-        async def _worker(entry):
-            if self.ledger.should_stop():
-                return
+        def full():
             if self.cfg.online_calibration:
-                if len(self.pool.entries) >= max_seed:
-                    return
-            elif not self.pool.open_slots():
-                return
+                return len(self.pool.entries) >= max_seed
+            return not self.pool.open_slots()
+
+        async def _prepare(entry):
             async with sem:
-                if self.ledger.should_stop():
-                    return
-                if self.cfg.online_calibration:
-                    if len(self.pool.entries) >= max_seed:
-                        return
-                elif not self.pool.open_slots():
-                    return
                 with manifest.process_mode("train"):
                     task = await task_factory(self.pool.data, entry, self.ledger)
                 if task is None or task.task_id in self.pool.entries:
-                    return
+                    return None
                 if self.cfg.online_calibration:
-                    result = self.online_admission(task)
-                else:
-                    try:
-                        result = await self.calibrate_candidate(task, client, scope="seed")
-                    except Exception as exc:
-                        print(f"[initialize] skipping {task.task_id}: {type(exc).__name__}: {exc}", flush=True)
-                        return
-                async with admit_lock:
-                    if result.admitted:
-                        if self.cfg.online_calibration and len(self.pool.entries) < max_seed:
-                            self.pool.admit(task, result, calibrated=False)
-                            self.save()
-                        elif self.pool.open_slots():
-                            self.pool.admit(task, result)
-                            self.save()
+                    return task, self.online_admission(task)
+                try:
+                    return task, await self.calibrate_candidate(task, client, scope="seed")
+                except Exception as exc:
+                    print(f"[initialize] skipping {task.task_id}: {type(exc).__name__}: {exc}", flush=True)
+                    return None
 
-        await asyncio.gather(*(_worker(e) for e in entries))
+        # Work in chunks but admit strictly in `entries` order, so the active/reserve split depends
+        # only on the entry order and never on which planner call happened to finish first.
+        entries = list(entries)
+        chunk = max(1, concurrency)
+        for start in range(0, len(entries), chunk):
+            if full() or self.ledger.should_stop():
+                break
+            for prepared in await asyncio.gather(*(_prepare(e) for e in entries[start:start + chunk])):
+                if prepared is None or full():
+                    continue
+                task, result = prepared
+                if result.admitted:
+                    self.pool.admit(task, result, calibrated=not self.cfg.online_calibration)
+                    self.save()
         self.initialized = True
         self.save()
 
@@ -157,9 +153,11 @@ class PDDLLoop:
         slots = self.bottleneck.cfg.priority_slots_per_batch if self.bottleneck else 0
         groups, seen = [], set()
         while len(groups) < self.cfg.envs_per_batch and len(seen) < self.cfg.max_envs_tried:
-            entries = self.pool.sample(min(self.cfg.envs_per_batch - len(groups),
-                                           self.cfg.max_envs_tried - len(seen)), rng,
-                                       priority=priorities, slots=slots, exclude=seen)
+            remaining = self.cfg.max_envs_tried - len(seen)
+            # parallel_collect: one wave of every env we may try; results are settled in sampling
+            # order below, so the first envs_per_batch usable groups win and the rest are dropped.
+            wave = remaining if self.cfg.parallel_collect else min(self.cfg.envs_per_batch - len(groups), remaining)
+            entries = self.pool.sample(wave, rng, priority=priorities, slots=slots, exclude=seen)
             slots = 0
             if not entries:
                 break
@@ -168,7 +166,7 @@ class PDDLLoop:
 
             async def attempts(entry, k):
                 task = self.pool.task(entry)
-                saved = self.pool.cached.pop(task.task_id, None)
+                saved = self.pool.cached.get(task.task_id)
                 first = []
                 if saved and self.step - saved[0] in {0, 1}:
                     first = [t for t in saved[1] if t.k == k and t.reward is not None][:self.cfg.group_size]
@@ -181,6 +179,9 @@ class PDDLLoop:
 
             batches = await asyncio.gather(*(attempts(e, k) for e, (k, _) in zip(entries, choices, strict=True)))
             for entry, (k, primary), trials in zip(entries, choices, batches, strict=True):
+                if len(groups) >= self.cfg.envs_per_batch:
+                    break  # surplus parallel results: no state update, cached first groups stay
+                self.pool.cached.pop(entry.task_id, None)
                 state = self.pool.staircase[entry.task_id]
                 scored = [t.reward for t in trials if t.reward is not None]
                 if not scored:
@@ -338,7 +339,7 @@ class PDDLLoop:
         self.maintenance = False
         self.save()
 
-    async def run(self, entries=()):
+    async def run(self, entries=(), *, task_factory=make_task):
         self.out.mkdir(parents=True, exist_ok=True)
         receipt = await self.trainer.recover_update(self.step)
         if receipt is not None and receipt["step"] > self.step:
@@ -350,7 +351,7 @@ class PDDLLoop:
         if not self.initialized:
             handle = await self.trainer.acquire()
             async with self.client_factory(handle.endpoint) as client:
-                await self.initialize(entries, client)
+                await self.initialize(entries, client, task_factory=task_factory)
         while self.step < self.cfg.total_steps and not self.ledger.should_stop():
             if not self.pool.active():
                 raise RuntimeError("The calibration and review pipeline left no trainable PDDL tasks")
@@ -409,14 +410,19 @@ async def train(args):
     args.out.mkdir(parents=True, exist_ok=True)
     ledger = BudgetLedger(args.out / "budget.jsonl", "pddl-train", budget["gpu_hours_total"], gpus=args.gpus)
     pool = PDDLPool(cfg.pool_capacity, args.data.resolve(), extra_capacity=cfg.bottleneck.extra_capacity)
-    entries = [e for e in manifest.load(pool.data, split="train") if e.domain in cfg.domains]
-    rng = Random(cfg.seed)
-    rng.shuffle(entries)
+    if cfg.task_table:
+        entries = [row for row in load_task_table(Path(cfg.task_table)) if row["domain"] in cfg.domains]
+        factory = make_task_from_row
+    else:
+        entries = [e for e in manifest.load(pool.data, split="train") if e.domain in cfg.domains]
+        factory = make_task
+    # Same seed => same order for every arm; initialize() admits strictly in this order.
+    Random(cfg.seed).shuffle(entries)
     generation = Generator(pool.data, args.out, proposer, args.proposer_endpoint)
     trainer = VerlBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url)
     loop = PDDLLoop(cfg, pool, trainer, Rollouts(args.out / "rollouts.jsonl", ledger), ledger,
                     args.out, generate=generation)
-    await loop.run(entries)
+    await loop.run(entries, task_factory=factory)
 
 
 def main():

@@ -49,6 +49,11 @@ Shared operational notes across agents. **Never commit API keys or secrets here.
 - **`npu-29` vLLM (`127.0.0.1:18529`, `Qwen/Qwen3.5-9B`)**: Returned `400 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser` unless vLLM is launched with auto tool choice enabled.
 - **Run model jobs on the server**: Launch the request runner on the inference node and call its local vLLM endpoint. Store resumable results on the node and use short SSH connections to submit jobs and retrieve results. The `npu30971` PDDL calibration resumed on the node after a laptop SSH tunnel disconnected during long generations.
 
+- **`vir-0001` (container, hostname `npu30971`, 8× 910B3)**: system CANN is 8.5.0 (`/usr/local/Ascend/cann -> cann-8.5.0`) and ships `ascend_all_cann_install.info`, not `ascend_toolkit_install.info`. Before importing `torch_npu`, set `LD_LIBRARY_PATH=/usr/local/Ascend/driver/lib64/common:/usr/local/Ascend/driver/lib64/driver`, `source /usr/local/Ascend/cann/set_env.sh`, then `source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1`; without the nnal step `torch_npu` fails to load. `npu-smi` needs the same `LD_LIBRARY_PATH`.
+  - `rift-verl091-cann85-py311` (transformers 4.57, vLLM 0.13) loads on NPU but cannot run Qwen3.5. `verl-v091-cann91-py312` (transformers 5.10, vLLM 0.23) knows Qwen3.5 and runs torch ops, but its vllm-ascend kernels need CANN 9.1, so Qwen3.5 rollout fails here. Use a CANN 9.1 host for Qwen3.5.
+  - `/dev/shm` is 64 MB, so Ray spills to `/tmp/ray` and anything that falls back to shared memory will fail. Root overlay has ~56 GB free; keep checkpoints under the shared home.
+  - Remote shells are zsh, and Windows PowerShell mangles inner double quotes in `ssh host '...'`; copy a script over and run it with `bash`.
+
 ## 5. Training & Inference Architecture Notes
 - **Miles bridge rollout data** stores conversation turns. Miles re-tokenizes them and computes behavior log probabilities on the current actor, so training reuses calibration trajectories only when the policy version matches.
 - **B1 proposer pilot concurrency** uses `--concurrency` for proposer chains and host validation/calibration trials.

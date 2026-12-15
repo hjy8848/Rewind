@@ -53,6 +53,33 @@ async def make_task(root: Path, entry: manifest.Entry, ledger: BudgetLedger,
     return PDDLTask(f"{entry.domain}/{entry.difficulty}/{path.stem}", entry.domain, path, domain, problem, plan)
 
 
+def load_task_table(path: Path) -> list[dict]:
+    """Rows of a frozen task table (one JSON object per line: domain, path, sha256, plan, ...)."""
+    rows = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+    if len({row["path"] for row in rows}) != len(rows):
+        raise ValueError(f"Duplicate problems in task table {path}")
+    return rows
+
+
+async def make_task_from_row(root: Path, row: dict, ledger: BudgetLedger | None = None) -> PDDLTask | None:
+    """Build a task from a table row, using its stored reference plan instead of calling the planner.
+
+    The problem file must be a train-split file whose bytes match the table's hash; the plan is
+    re-validated by PDDLTask (it must reach the goal), so a stale table fails loudly.
+    """
+    relative = Path(row["path"])
+    path = (root / relative).resolve()
+    if relative.is_absolute() or relative.parts[:2] != (row["domain"], "train") \
+            or not path.is_relative_to(root.resolve()):
+        raise ValueError(f"Task table row is not a train problem: {row['path']}")
+    if sha256(path.read_bytes()).hexdigest() != row["sha256"]:
+        raise ValueError(f"Task table hash mismatch: {row['path']}")
+    domain = parse_domain(root / row["domain"] / "domain.pddl")
+    problem = parse_problem(path, domain)
+    plan = [tuple(action) for action in row["plan"]]
+    return PDDLTask(row["task_id"], row["domain"], path, domain, problem, plan)
+
+
 class Rollouts:
     def __init__(self, path: Path, ledger: BudgetLedger, *, concurrency: int = 256,
                  memory_mb: int | None = 2048):
@@ -71,6 +98,8 @@ class Rollouts:
         key = f"{scope}:{task.task_id}:{k}:{seed}"
         if cfg.executor != "native" or cfg.max_tokens_per_turn != 2048:
             key += f":{cfg.executor}:{cfg.max_tokens_per_turn}"
+        if cfg.budget_cap:
+            key += f":cap{cfg.budget_cap}"
         if key in self._rows:
             return PDDLTrajectory(**self._rows[key]["trajectory"])
         def check(domain, problem, state):

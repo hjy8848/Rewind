@@ -31,6 +31,7 @@ from .prompt import system_prompt, user_prompt
 class EpisodeConfig:
     max_actions_per_turn: int = 1
     budget_factor: float = 2.0
+    budget_cap: int = 0  # >0 caps the per-episode action budget; 0 keeps factor * remaining plan length
     max_tokens_per_turn: int = 2048
     temperature: float = 1.0
     deadend_check: bool = True
@@ -65,6 +66,11 @@ class PDDLTrajectory:
                                 reward=self.reward)
 
 
+def episode_budget(cfg: EpisodeConfig, remaining: int) -> int:
+    budget = max(10, ceil(cfg.budget_factor * remaining))
+    return min(budget, cfg.budget_cap) if cfg.budget_cap > 0 else budget
+
+
 async def run_episode(task: PDDLTask, k: int, client, cfg: EpisodeConfig, seed: int, *,
                       symbol_seed: int | None = None, plan_check=None) -> PDDLTrajectory:
     state = task.state_at(k)
@@ -87,7 +93,7 @@ async def _run_episode(task, k, client, cfg, seed, state, symbol_seed, plan_chec
     visible_problem = obfuscate_problem(task.problem, mapping) if mapping else task.problem
     system = system_prompt(rules(visible_domain), cfg.max_actions_per_turn)
     rng = Random(seed)
-    budget = max(10, ceil(cfg.budget_factor * (task.n_steps - k)))
+    budget = episode_budget(cfg, task.n_steps - k)
     recent: list[str] = []
     executed = 0
     reached = executor.goal_reached(state) if environment is None else environment.completed
