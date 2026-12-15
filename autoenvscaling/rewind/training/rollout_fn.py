@@ -1,12 +1,13 @@
 """Bind REWIND's sampling and review policy to the upstream self-play loop."""
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
 
 from autoenvscaling.calibration.solver import run_solver
 from autoenvscaling.pool import ACTIVE, Pool
-from autoenvscaling.rewind.calibration.calibrator import AccountedRunner
+from autoenvscaling.rewind.calibration.calibrator import AccountedRunner, calibrate
 from autoenvscaling.rewind.oracle.validator import (
     record_split_result,
     split_records_path,
@@ -37,8 +38,8 @@ class RewindPool(Pool):
         self.execution_paths: dict[str, Path] = {}
         self.held_out: set[str] = set()
         self.bottleneck = None
-        self._priority_slots: int | None = None
-        self._variance_groups: list[str] | None = None
+        self._priority_slots = ContextVar("priority_slots", default=None)
+        self._variance_groups = ContextVar("variance_groups", default=None)
 
     def admit(self, task, *args, **kwargs):
         if task.task_id in self.held_out:
@@ -78,13 +79,14 @@ class RewindPool(Pool):
     @contextmanager
     def sampling(self, priority_slots: int, *, count_rollout_variance: bool = False):
         """Share the priority quota across all waves of one solver batch."""
-        self._priority_slots = priority_slots
-        self._variance_groups = [] if count_rollout_variance else None
+        slots_token = self._priority_slots.set(priority_slots)
+        groups = [] if count_rollout_variance else None
+        groups_token = self._variance_groups.set(groups)
         try:
-            yield self._variance_groups
+            yield groups
         finally:
-            self._priority_slots = None
-            self._variance_groups = None
+            self._priority_slots.reset(slots_token)
+            self._variance_groups.reset(groups_token)
 
     def sample(self, n, rng, exclude=()):
         if not self.weighted or not self.staircase:
@@ -95,13 +97,14 @@ class RewindPool(Pool):
         selected = []
         manager = self.bottleneck
         if manager is not None and manager.enabled:
-            slots = manager.cfg.priority_slots_per_batch if self._priority_slots is None else self._priority_slots
+            quota = self._priority_slots.get()
+            slots = manager.cfg.priority_slots_per_batch if quota is None else quota
             if (limit := min(n, slots)) > 0:
                 available = {entry.task_id for entry in active}
                 selected = [self.entries[task] for task in manager.priority_tasks(available, limit)]
                 active = [entry for entry in active if entry.task_id in available]
-                if self._priority_slots is not None:
-                    self._priority_slots -= len(selected)
+                if quota is not None:
+                    self._priority_slots.set(quota - len(selected))
         while active and len(selected) < n:
             weights = [self.staircase[e.task_id].sampling_weight if e.task_id in self.staircase
                        else 1.0 for e in active]
@@ -114,11 +117,12 @@ class RewindPool(Pool):
     def record_rollouts(self, task_id, trajectories, step, *, count_exposure=True):
         super().record_rollouts(task_id, trajectories, step, count_exposure=count_exposure)
         # Solver draws are archived before RL grouping; pool reviews do not count exposure.
-        if count_exposure and self._variance_groups is not None:
+        groups = self._variance_groups.get()
+        if count_exposure and groups is not None:
             rewards = {scored_solver_reward(trial) for trial in trajectories}
             rewards.discard(None)
             if len(rewards) > 1:
-                self._variance_groups.append(task_id)
+                groups.append(task_id)
 
     def apply_review(self, reports, step, *, require_variance=True):
         reports = {
@@ -148,7 +152,7 @@ class RolloutBridge:
     def __init__(self, pool: RewindPool, staircase: StaircaseTaskPool, *, mode, settings,
                  runner, ledger, rng, step, journal: Path, base_max_turns: int, binary=False,
                  neutral=False, condition=None, split_validator=None, policy_version=None,
-                 bottleneck=None):
+                 bottleneck=None, online_calibration=False):
         self.pool, self.staircase, self.mode = pool, staircase, mode
         self.pool.weighted = mode != "filter_only"
         self.settings, self.runner, self.ledger = settings, runner, ledger
@@ -159,6 +163,7 @@ class RolloutBridge:
         self.condition = condition or mode
         self.split_validator = split_validator
         self.bottleneck = bottleneck if bottleneck is not None and bottleneck.enabled else None
+        self.online_calibration = online_calibration
         self.tasks: dict[str, ParsedTask] = {}
         self.cached_first_groups: dict[str, tuple[int, list[SolverTrajectory]]] = {}
 
@@ -291,6 +296,23 @@ class RolloutBridge:
         return self._finalize_attempts(entry, attempts), endpoint.timeout_sec
 
     async def rollout_fn(self, entry, task, n, endpoint):
+        if self.online_calibration and entry.calibration is None and entry.task_id not in self.pool.staircase:
+            parsed = self.tasks[entry.task_id]
+            captured = []
+            result = await calibrate(
+                task, parsed, configure_solver(endpoint, neutral=self.neutral), self.settings,
+                mode=self.mode, runner=self.runner, ledger=self.ledger, strict=True,
+                offline=self.settings.sandbox.harbor_env == "singularity",
+                base_max_turns=self.base_max_turns,
+                split_records=split_records_path(task, self.settings) if self.mode == "rewind" else None,
+                captured_trajectories=captured, policy_version=self.policy_version(),
+            )
+            entry.calibration = result.model_dump()
+            if not result.admitted:
+                self.pool._retire(entry, self.step(), result.reject_reason)
+                self.pool.promote_reserve(self.step())
+                return []
+            self.add_task(entry.task_id, parsed, result, initial_group=captured)
         state = self.pool.staircase[entry.task_id]
         cached = self.cached_first_groups.pop(entry.task_id, None)
         version_delta = self.policy_version() - cached[0] if cached else None
@@ -331,6 +353,8 @@ class RolloutBridge:
         return attempts
 
     async def review_fn(self, entry, task, endpoint):
+        if self.online_calibration and entry.calibration is None and entry.task_id not in self.pool.staircase:
+            return []
         state = self.pool.staircase[entry.task_id]
         rules = self.settings.calibration
         k, primary = (0, True) if self.mode == "filter_only" else self.staircase.sample_rollout_k(

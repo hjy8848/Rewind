@@ -9,6 +9,7 @@ import os
 import shlex
 import shutil
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -393,11 +394,13 @@ class RewindGenerationPipeline(GenerationPipeline):
     """GenerationPipeline subclass that honors ``persist_state=False`` without touching upstream."""
 
     def __init__(self, *args, persist_state: bool = False, record_generated=None,
-                 task_assignments=None, bottleneck=None, restore_exercises=None, **kwargs):
+                 task_assignments=None, bottleneck=None, restore_exercises=None,
+                 completed_step=None, **kwargs):
         self.persist_state = persist_state
         self.record_generated = record_generated
         self.task_assignments = {} if task_assignments is None else task_assignments
         self.bottleneck, self.restore_exercises = bottleneck, restore_exercises
+        self.completed_step = completed_step
         self.exercise_chains = {}
         super().__init__(*args, **kwargs)
 
@@ -429,7 +432,8 @@ class RewindGenerationPipeline(GenerationPipeline):
                 cost = sum(float(item.usage.get("cost_usd") or 0)
                            + item.usage.get("bottleneck_check_cost_usd", 0) for item in chain)
                 self.bottleneck.on_exercise_result(bottleneck_id, final.task_digest, admitted,
-                                                   sample=sample, step=result.step, api_cost_usd=cost)
+                                                   sample=sample, api_cost_usd=cost,
+                                                   step=self.completed_step() if self.completed_step else result.step)
             self.exercise_chains.clear()
         return result
 
@@ -515,6 +519,7 @@ def generation_factory(
     concurrency,
     proposer_cfg: ProposerStreamlineConfig | None = None,
     bottleneck=None,
+    policy_lock=None,
 ):
     cfg = proposer_cfg or ProposerStreamlineConfig()
 
@@ -668,15 +673,16 @@ def generation_factory(
             key = original.digest()
             task, parsed = staged[original.path]
             captured = []
-            result = await calibrate(
-                task, parsed, endpoint, settings, mode=bridge.mode,
-                runner=runner, ledger=bridge.ledger, strict=True,
-                offline=settings.sandbox.harbor_env == "singularity",
-                base_max_turns=base_turns,
-                split_records=split_records_path(task, settings) if bridge.mode == "rewind" else None,
-                captured_trajectories=captured,
-                policy_version=bridge.policy_version(),
-            )
+            async with policy_lock if policy_lock is not None else nullcontext():
+                result = await calibrate(
+                    task, parsed, endpoint, settings, mode=bridge.mode,
+                    runner=runner, ledger=bridge.ledger, strict=True,
+                    offline=settings.sandbox.harbor_env == "singularity",
+                    base_max_turns=base_turns,
+                    split_records=split_records_path(task, settings) if bridge.mode == "rewind" else None,
+                    captured_trajectories=captured,
+                    policy_version=bridge.policy_version(),
+                )
             calibration_results[original.path] = result
             if result.admitted:
                 assignment = task_assignments.get(original.path)
@@ -707,6 +713,7 @@ def generation_factory(
             persist_state=cfg.persist_state, record_generated=record_generated,
             task_assignments=task_assignments, bottleneck=bottleneck,
             restore_exercises=lambda: restore_generated(generated_path, bridge, exercises_only=True),
+            completed_step=bridge.policy_version if policy_lock is not None else None,
             max_concurrent_chains=concurrency,
         )
 

@@ -270,6 +270,9 @@ class SelfPlayLoop:
         return groups
 
     # ---- main loop --------------------------------------------------------------------------
+    async def submit_solver(self, handle, groups):
+        await self.trainer.submit(handle, groups, role=SOLVER)
+
     async def run(self) -> LoopState:
         if not self.pool.active():
             raise RuntimeError(f"pool at {self.pool.root} has no active environments; seed it first")
@@ -290,7 +293,7 @@ class SelfPlayLoop:
                                        f"step {step}; the pool is degenerate for this solver")
                 continue
             empty = 0
-            await self.trainer.submit(handle, batch.groups, role=SOLVER)
+            await self.submit_solver(handle, batch.groups)
             update_index, handle = handle.update_index, None
             self.state.solver_steps = step
             self.state.save(self.state_path)

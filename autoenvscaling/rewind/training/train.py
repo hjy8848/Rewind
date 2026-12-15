@@ -6,6 +6,7 @@ import json
 import os
 import tomllib
 from collections import deque
+from contextlib import suppress
 from dataclasses import asdict, replace
 from math import ceil
 from pathlib import Path
@@ -54,7 +55,7 @@ from autoenvscaling.rewind.training.rollout_fn import RewindPool, RolloutBridge
 from autoenvscaling.rewind.training.staircase_pool import StaircaseConfig, StaircaseTaskPool
 from autoenvscaling.sandbox.docker_backend import run_command
 from autoenvscaling.selfplay.loop import FRONTIER, STATIC, LoopConfig, SelfPlayLoop, SolverBatch
-from autoenvscaling.selfplay.schedule import REVIEW
+from autoenvscaling.selfplay.schedule import GENERATE, REVIEW
 from autoenvscaling.selfplay.trainer import FixedEndpointTrainer
 from autoenvscaling.tasks import HarborTask
 from autoenvscaling.training.miles.bridge import MilesBridgeTrainer
@@ -177,10 +178,15 @@ class ConfirmsSolverUpdates(Protocol):
 
 
 class BudgetedLoop(SelfPlayLoop):
-    def __init__(self, *args, ledger, adaptive_oversampling=False, bottleneck=None, **kwargs):
+    def __init__(self, *args, ledger, adaptive_oversampling=False, bottleneck=None,
+                 require_full_batch=False, background_generation=False, **kwargs):
         self.ledger = ledger
         self.adaptive_oversampling = adaptive_oversampling
         self.bottleneck = bottleneck
+        self.require_full_batch = require_full_batch
+        self.background_generation = background_generation
+        self.generation_task = None
+        self.policy_lock = asyncio.Lock() if background_generation else None
         super().__init__(*args, **kwargs)
         self.update_receipts = self.trainer if isinstance(self.trainer, ConfirmsSolverUpdates) else None
         self.recent_batches: deque[tuple[int, int]] = deque(maxlen=8)
@@ -206,6 +212,9 @@ class BudgetedLoop(SelfPlayLoop):
         self.schedule = replace(self.schedule, total_solver_steps=self.state.solver_steps)
 
     async def collect_solver_batch(self, endpoint, step):
+        if self.generation_task is not None and self.generation_task.done():
+            await self.generation_task
+            self.generation_task = None
         if self.ledger.should_stop():
             self._stop_with_current_checkpoint()
             return SolverBatch()
@@ -243,6 +252,9 @@ class BudgetedLoop(SelfPlayLoop):
         if self.ledger.should_stop():
             self._stop_with_current_checkpoint()
             batch.groups.clear()
+        elif self.require_full_batch and len(batch.groups) < self.settings.selfplay.solver_envs_per_batch:
+            self.log("solver_underfilled_batch", step=step, groups=len(batch.groups), envs_tried=batch.envs_tried)
+            batch.groups.clear()
         return batch
 
     async def refresh(self, endpoint, step, events):
@@ -250,7 +262,31 @@ class BudgetedLoop(SelfPlayLoop):
             return []
         if self.config.mode == STATIC:
             events = tuple(event for event in events if event == REVIEW)
+        if self.background_generation and GENERATE in events:
+            await super().refresh(endpoint, step, tuple(event for event in events if event == REVIEW))
+            if self.generation_task is not None and self.generation_task.done():
+                await self.generation_task
+                self.generation_task = None
+            if self.generation_task is None:
+                self.generation_task = asyncio.create_task(self.generate(endpoint, step, train=False))
+            return []
         return await super().refresh(endpoint, step, events)
+
+    async def submit_solver(self, handle, groups):
+        if self.policy_lock is None:
+            await super().submit_solver(handle, groups)
+        else:
+            async with self.policy_lock:
+                await super().submit_solver(handle, groups)
+
+    async def run(self):
+        try:
+            return await super().run()
+        finally:
+            if self.generation_task is not None:
+                self.generation_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await self.generation_task
 
     async def generate(self, endpoint, step, *, train):
         if self.bottleneck is not None:
@@ -486,6 +522,10 @@ async def run(args, config):
         return int(count == 0)
 
     trainer = _build_trainer(args, config, confirm_updates=bottleneck_cfg.enabled)
+    online = config.get("online_calibration", False)
+    background = config.get("background_generation", False) and bool(proposer_model)
+    if background and (not isinstance(trainer, VerlBridgeTrainer) or not proposer_cfg.disable_solver_tool):
+        raise ValueError("background generation requires veRL and proposer.disable_solver_tool")
     state_path = args.out / "rollout_groups.jsonl"
     mode_config = FRONTIER if proposer_model else STATIC
     pool = RewindPool.load(args.out / "pool", capacity=config.get("pool_capacity", len(tasks)))
@@ -502,7 +542,8 @@ async def run(args, config):
         proposer_model=proposer_model,
         max_concurrent_solver_envs=concurrency, solver_chat=chat, seed=config["seed"],
     ), pool=pool, trainer=trainer, run_dir=args.out, ledger=ledger,
-        adaptive_oversampling=config.get("adaptive_oversampling", False), bottleneck=bottleneck)
+        adaptive_oversampling=config.get("adaptive_oversampling", False), bottleneck=bottleneck,
+        require_full_batch=config.get("require_full_solver_batch", False), background_generation=background)
     loop.schedule = replace(loop.schedule, refresh_pool=True)
     if isinstance(trainer, FixedEndpointTrainer):
         trainer.next_index = loop.state.solver_steps
@@ -517,7 +558,8 @@ async def run(args, config):
                            step=lambda: loop.state.solver_steps + 1, journal=state_path,
                            policy_version=lambda: loop.state.solver_steps,
                            base_max_turns=base_turns, binary=config.get("reward_mode") == "binary",
-                           neutral=neutral, condition=condition, bottleneck=bottleneck)
+                           neutral=neutral, condition=condition, bottleneck=bottleneck,
+                           online_calibration=online)
     rollout_revisions = {}
     for row in load_jsonl_rows(state_path, allow_truncated_tail=True):
         pool.staircase[row["task_id"]] = StaircaseState.model_validate(row["state"])
@@ -542,12 +584,20 @@ async def run(args, config):
         loop.pipeline_factory = generation_factory(settings=settings, bridge=bridge, runner=runner,
                                                    out=args.out, neutral=neutral, base_turns=base_turns,
                                                    held_out=held_out, concurrency=concurrency,
-                                                   proposer_cfg=proposer_cfg, bottleneck=bottleneck)
-    await _calibrate_initial_pool(
-        tasks, results_path=args.out / "calibration.jsonl", endpoint=endpoint, settings=settings,
-        mode=mode, runner=runner, ledger=ledger, offline=offline, base_turns=base_turns,
-        concurrency=concurrency, pool=pool, bridge=bridge, trainer=trainer,
-    )
+                                                   proposer_cfg=proposer_cfg, bottleneck=bottleneck,
+                                                   policy_lock=loop.policy_lock)
+    if online:
+        for parsed in tasks:
+            entry = pool.admit(HarborTask(Path(parsed.task_dir)), source="rewind", copy=False)
+            bridge.tasks[entry.task_id] = parsed
+            if entry.calibration is not None:
+                bridge.add_task(entry.task_id, parsed, CalibrationResult.model_validate(entry.calibration))
+    else:
+        await _calibrate_initial_pool(
+            tasks, results_path=args.out / "calibration.jsonl", endpoint=endpoint, settings=settings,
+            mode=mode, runner=runner, ledger=ledger, offline=offline, base_turns=base_turns,
+            concurrency=concurrency, pool=pool, bridge=bridge, trainer=trainer,
+        )
     install_week1_parent_feedback(args.prepared_tasks, pool)
     pool.save()
     loop.rollout_fn = bridge.rollout_fn
@@ -587,7 +637,7 @@ def main(argv=None):
     cli.add_argument("--proposer-prompt", required=True, type=Path)
     cli.add_argument("--solver-tools", required=True, type=Path)
     cli.add_argument("--dry-run-steps", type=int)
-    cli.add_argument("--steps", type=int, default=288)
+    cli.add_argument("--steps", type=int)
     cli.add_argument("--bridge-dir", type=Path, help="Shared control directory for the configured worker")
     cli.add_argument("--trainer-backend", choices=("verl", "miles"))
     cli.add_argument("--trial-slots", type=int, help="Override concurrency.trials for this run")
@@ -615,6 +665,10 @@ def main(argv=None):
             config["trainer_backend"] = args.trainer_backend
         if args.trial_slots is not None:
             config.setdefault("concurrency", {})["trials"] = args.trial_slots
+        step_limit = config.get("solver_step_limit")
+        args.steps = args.steps if args.steps is not None else (step_limit or 288)
+        if args.steps < 1 or (step_limit is not None and args.steps > step_limit):
+            raise ValueError(f"--steps must be positive and respect solver_step_limit={step_limit}")
         return asyncio.run(run(args, config))
     except ValueError as error:
         cli.error(str(error))

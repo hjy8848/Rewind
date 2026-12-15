@@ -1,0 +1,32 @@
+# Use as --base with exp_b1_filter.toml, exp_rewind.toml or bottleneck.toml.
+seed = 0
+gpus = 8
+pool_capacity = 128
+solver_step_limit = 200
+trainer_backend = "verl"
+reward_mode = "binary"
+online_calibration = true
+background_generation = true
+adaptive_oversampling = true
+require_full_solver_batch = true
+
+[sandbox]
+backend = "docker"
+harbor_env = "docker"
+
+[concurrency]
+trials = 64
+
+[selfplay]
+solver_envs_per_batch = 8
+solver_rollouts_per_env = 8
+pool_size = 128
+
+[proposer]
+disable_solver_tool = true
+
+[models]
+# Set proposer_model once the proposer endpoint is ready.
+
+[budget]
+# Set gpu_hours_total for the allocated smoke run.
