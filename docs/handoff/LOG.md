@@ -298,3 +298,10 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - Staged the checksum-verified TMax archive and 978 provisional candidates on `a3` under `/root/hejingyu/datasets/tmax-terminal-restart`. Two of three authored three-step Oracles passed the shared Docker validation with legal starts `0, 1, 2` (120 s and 139 s). The third failed its original verifier. Artifacts are under `pilot-S1QbJt`.
 - Local Python 3.12 test suite: 524 passed, 25 skipped. No Terminal solver rollout or RL update was run. The 8 NPUs on `npu30971` were occupied by the running PDDL experiment.
 - Next: validate more seeds and freeze a holdout manifest, then use an available eight-card window for one real Qwen3-8B update with thinking enabled. Measure usable-group yield and token lengths before fixing workload limits.
+
+## 2026-12-15 — Codex, rewind-phase-2-3 (`30aeb72`, Terminal online calibration)
+
+- Terminal now follows the PDDL warm-start logic on ordinary training batches. Seeds and validated generated tasks start at `k=0`. B1 filters by the first scored group, and REWIND searches later validated starts one group per draw before handing control to the staircase. The online collector retains distinct usable groups across retries at the same policy.
+- New REWIND tasks validate Oracle splits during background generation. Solver calibration happens in the training sampler, so online generation releases the previous weight-publication dependency. The rollout journal persists search progress, and the generated-task audit records the B1 eligibility observation.
+- Verification: Python 3.12 full suite rerun reported 528 passed and 25 skipped. B1, REWIND, and Bottleneck TMax configs loaded with 8 groups × 8 rollouts and the 200-step cap. No Terminal or PDDL job was started or changed for this update.
+- Next: validate more TMax seed Oracles and freeze the holdout manifest before the first eight-card Terminal update. Pending REWIND seeds need validated legal splits before entering training.
