@@ -319,3 +319,8 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - Tests: `tests/rewind_appworld/test_solver.py` uses fake World/client and real spawned workers (10 passed with `test_oracle.py`). **Not run against the real AppWorld SDK**: it is not installed on the Windows PC (no WSL/uv) and the Python 3.10 NPU container lacks uv/git-lfs. SDK attribute names used in `render_task` (`task.supervisor.first_name/last_name/email/phone_number`) are guarded with `getattr` but unverified. The prompt wording is mine, not the official ReAct prompt.
 - No model rollout or RL update was run. Live PDDL run untouched.
 - Next: build the SDK env on a Linux CPU host (runbook in `cmd/rewind_appworld/README.md`), regenerate `train-d1/oracle.jsonl`, run `python -m autoenvscaling.rewind_appworld.pilot` against an inference endpoint, then read tokens and success to set budgets.
+
+## 2026-12-16 — Claude, rewind-phase-2-3 (AppWorld env on a3)
+
+- Built the AppWorld SDK environment on a3 and reran the Easy scan: 36/36 replayed, 21 tasks with later starts, 0 errors, matching Codex's Mac result. Details in ENVIRONMENT.md. No model rollout run; no NPU host touched.
+- Next: pilot with Qwen3-8B needs an inference endpoint reachable from a3 (not yet chosen).
