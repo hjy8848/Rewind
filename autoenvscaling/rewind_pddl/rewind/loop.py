@@ -3,8 +3,10 @@
 import argparse
 import asyncio
 import tomllib
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
+from math import ceil
 from pathlib import Path
 from random import Random
 
@@ -40,7 +42,9 @@ class LoopConfig:
     stale_groups: int = 6
     online_calibration: bool = False
     task_table: str = ""  # frozen short-task table (JSONL with stored plans); empty = whole train manifest
-    parallel_collect: bool = False  # sample max_envs_tried envs at once, settle in sampling order
+    parallel_collect: bool = False  # roll out a whole wave of envs at once and settle every one of them
+    max_groups_per_batch: int = 0  # trained groups per step; 0 = envs_per_batch (surplus groups are dropped)
+    adaptive_wave: bool = False  # size the wave from the recent share of envs that gave a usable group
     episode: EpisodeConfig = field(default_factory=EpisodeConfig)
     staircase: StaircaseConfig = field(default_factory=StaircaseConfig)
     bottleneck: BottleneckConfig = field(default_factory=BottleneckConfig)
@@ -64,6 +68,7 @@ class PDDLLoop:
         self.pending = []
         self.maintenance = False
         self._bg_gen_task = None
+        self._wave_stats = deque(maxlen=5)  # (envs run, usable groups) of the last collects
         if self.snapshot_path.exists():
             [row] = load_jsonl_rows(self.snapshot_path)
             self.step, self.initialized = row["step"], row["initialized"]
@@ -154,9 +159,8 @@ class PDDLLoop:
         groups, seen = [], set()
         while len(groups) < self.cfg.envs_per_batch and len(seen) < self.cfg.max_envs_tried:
             remaining = self.cfg.max_envs_tried - len(seen)
-            # parallel_collect: one wave of every env we may try; results are settled in sampling
-            # order below, so the first envs_per_batch usable groups win and the rest are dropped.
-            wave = remaining if self.cfg.parallel_collect else min(self.cfg.envs_per_batch - len(groups), remaining)
+            needed = self.cfg.envs_per_batch - len(groups)
+            wave = self.wave_size(remaining, needed) if self.cfg.parallel_collect else min(needed, remaining)
             entries = self.pool.sample(wave, rng, priority=priorities, slots=slots, exclude=seen)
             slots = 0
             if not entries:
@@ -179,8 +183,8 @@ class PDDLLoop:
 
             batches = await asyncio.gather(*(attempts(e, k) for e, (k, _) in zip(entries, choices, strict=True)))
             for entry, (k, primary), trials in zip(entries, choices, batches, strict=True):
-                if len(groups) >= self.cfg.envs_per_batch:
-                    break  # surplus parallel results: no state update, cached first groups stay
+                # Every env that was rolled out is settled (calibration, k*, probes): those rollouts
+                # are real data from the current policy, so none of them is thrown away.
                 self.pool.cached.pop(entry.task_id, None)
                 state = self.pool.staircase[entry.task_id]
                 scored = [t.reward for t in trials if t.reward is not None]
@@ -283,7 +287,19 @@ class PDDLLoop:
                     self.bottleneck.on_parent_probe(state, k, state.k_star == k, step=self.step)
                 if group := make_group(entry.task_id, k, step, trials):
                     groups.append(group)
-        return groups
+        if self.cfg.parallel_collect:
+            self._wave_stats.append((len(seen), len(groups)))
+        # Usable groups beyond the cap were still settled above; only the first ones in sampling
+        # order are trained on.
+        return groups[:self.cfg.max_groups_per_batch or self.cfg.envs_per_batch]
+
+    def wave_size(self, remaining: int, needed: int) -> int:
+        """How many envs to roll out at once: all of them until we know the usable-group rate."""
+        if not self.cfg.adaptive_wave or not self._wave_stats:
+            return remaining
+        ran = sum(r for r, _ in self._wave_stats)
+        rate = max(sum(g for _, g in self._wave_stats) / max(ran, 1), 0.05)
+        return max(1, min(remaining, ceil(1.25 * needed / rate)))
 
     def accept(self, receipt):
         if receipt["step"] != self.step + 1:

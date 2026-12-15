@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -50,7 +51,7 @@ async def test_initialize_admits_in_entry_order_whatever_finishes_first(tmp_path
     assert [e.status for e in loop.pool.entries.values()] == [ACTIVE] * 3 + [RESERVE] * 3
 
 
-async def test_parallel_collect_runs_all_envs_but_settles_only_the_first_batch(tmp_path):
+async def test_parallel_collect_settles_every_env_and_trains_up_to_the_cap(tmp_path):
     loop = _loop(tmp_path, capacity=4, per_batch=1, tried=3, parallel=True)
     for i in range(4):
         task = _fake_task(f"spanner/easy/p{i}", n_steps=10)
@@ -58,17 +59,38 @@ async def test_parallel_collect_runs_all_envs_but_settles_only_the_first_batch(t
         loop.pool.cached[task.task_id] = (0, [])
 
     groups = await loop.collect(SimpleNamespace(model="mock"), step=1)
-    assert len(groups) == 1
-    assert len(loop.rollouts.calls) == 3                         # all 3 sampled envs were rolled out
-    settled = [e for e in loop.pool.entries.values() if e.exposures]
-    assert len(settled) == 1 and settled[0].calibrated
-    dropped = [t for t, _, _ in loop.rollouts.calls if t != settled[0].task_id]
-    assert len(dropped) == 2
-    for task_id in dropped:                                       # no state change, cache kept
-        assert not loop.pool.entries[task_id].calibrated
-        assert task_id in loop.pool.cached
+    assert len(loop.rollouts.calls) == 3                 # all 3 sampled envs were rolled out
+    assert len(groups) == 1                              # cap = envs_per_batch: only the first is trained
+    ran = [t for t, _, _ in loop.rollouts.calls]
+    for task_id in ran:                                  # ...but every env was settled, none thrown away
+        entry = loop.pool.entries[task_id]
+        assert entry.calibrated and entry.exposures == 1
+        assert task_id not in loop.pool.cached
     rows = (tmp_path / "online_calibration.jsonl").read_text().splitlines()
-    assert len(rows) == 1
+    assert len(rows) == 3
+
+    loop = _loop(tmp_path / "cap2", capacity=4, per_batch=1, tried=3, parallel=True)
+    loop.cfg = replace(loop.cfg, max_groups_per_batch=2)
+    for i in range(4):
+        task = _fake_task(f"spanner/easy/p{i}", n_steps=10)
+        loop.pool.admit(task, loop.online_admission(task), calibrated=False)
+    assert len(await loop.collect(SimpleNamespace(model="mock"), step=1)) == 2
+
+
+def test_adaptive_wave_follows_the_recent_usable_group_rate(tmp_path):
+    loop = _loop(tmp_path, capacity=1, per_batch=8, tried=24, parallel=True)
+    assert loop.wave_size(24, 8) == 24                   # adaptive off: always the whole budget
+    loop.cfg = replace(loop.cfg, adaptive_wave=True)
+    assert loop.wave_size(24, 8) == 24                   # nothing observed yet
+    loop._wave_stats.extend([(24, 12)])                  # 50% usable -> 1.25 * 8 / 0.5 = 20
+    assert loop.wave_size(24, 8) == 20
+    assert loop.wave_size(10, 8) == 10                   # never above what is left
+    loop._wave_stats.clear()
+    loop._wave_stats.extend([(24, 24)])                  # everything usable -> just a bit over 8
+    assert loop.wave_size(24, 8) == 10
+    loop._wave_stats.clear()
+    loop._wave_stats.extend([(24, 0)])                   # nothing usable -> rate floor, whole budget
+    assert loop.wave_size(24, 8) == 24
 
 
 async def test_serial_collect_is_unchanged_without_parallel_flag(tmp_path):
