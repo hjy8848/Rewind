@@ -285,3 +285,9 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - **Tests**: `tests/rewind_pddl/test_short_tasks.py` now covers settle-all, the group cap and wave sizing; 11 passed together with `test_online_calibration.py`.
 - **Not done on purpose**: turning on `deadend_check`. A replay of 300 failed trajectories from `pddl-bottleneck-online-v1` (1229 checks, 60 per domain) found no provable dead end (about 370 solvable, 70 timeouts, 28 `incomplete`), so it would have saved no turns; likely failures are mostly illegal-action loops. Note for later: `planner.solve_from_state` defaults to 2 s, which is shorter than translation on big tasks; Fast Downward then exits with 232 and `run_episode` does not catch the `RuntimeError`, so enabling dead-end checks as-is can crash rollouts (6 s did not).
 - **Next step**: decide `max_groups_per_batch` / `adaptive_wave` for all arms, then the 2-step timing trial.
+
+## 2026-12-15 15:45 — Gemini, rewind-phase-2-3 (Raise `online_calibration` cold-start `max_tries` 4 → 32)
+
+- **Why**: First live run of `pddl-bottleneck-short-v1` (`short_8_30.jsonl`, `parallel_collect=true`, `adaptive_wave=true`, `budget_cap=64`, `stop=["</actions>"]`, `1024` tok) ran **768 rollouts (4 waves × 24 envs) in 20 min (~5.0 min/wave, ~5.5× faster than `pddl-bottleneck-online-v1`)**, then exited on `RuntimeError: No group with reward variance at step 1` because 4 waves on a fresh 128-task `k=0` pool calibrated 75 tasks and only re-sampled 21 at midpoint without hitting a variance group yet.
+- **Change** (`autoenvscaling/rewind_pddl/rewind/loop.py`): Raised `max_tries` under `online_calibration=true` from `4` to `32`, and added `or not self.pool.active()` to the early-exit check so an emptied pool stops immediately.
+- **Verification**: `.venv/bin/pytest tests/rewind_pddl/ -q` passed (`34 passed, 6 skipped`); synced to `npu30971` and relaunched `pddl-bottleneck-short-v1`.

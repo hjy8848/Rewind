@@ -374,12 +374,12 @@ class PDDLLoop:
             handle = await self.trainer.acquire()
             next_step = self.step + 1
             if not self.pending:
-                max_tries = 4 if self.cfg.online_calibration else 1
+                max_tries = 32 if self.cfg.online_calibration else 1
                 with self.ledger.measure("train"):
                     async with self.client_factory(handle.endpoint) as client:
                         for attempt in range(max_tries):
                             self.pending = await self.collect(client, next_step, attempt=attempt)
-                            if self.pending or self.ledger.should_stop():
+                            if self.pending or self.ledger.should_stop() or not self.pool.active():
                                 break
                 if not self.pending:
                     if self.ledger.should_stop():
