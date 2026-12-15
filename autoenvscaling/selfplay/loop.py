@@ -181,12 +181,14 @@ class SelfPlayLoop:
             fh.write(json.dumps(row, default=str) + "\n")
 
     # ---- solver step ------------------------------------------------------------------------
-    async def collect_solver_batch(self, endpoint: SolverEndpoint, step: int) -> SolverBatch:
+    async def collect_solver_batch(self, endpoint: SolverEndpoint, step: int, *,
+                                   batch: SolverBatch | None = None) -> SolverBatch:
         """Draw environments in waves until `solver_envs_per_batch` groups have reward variance."""
         sp = self.settings.selfplay
-        batch = SolverBatch()
-        tried: set[str] = set()
+        batch = batch if batch is not None else SolverBatch()
+        tried = {group.group_id for group in batch.groups}
         gate = asyncio.Semaphore(self.config.max_concurrent_solver_envs)
+        wave_limit = batch.waves + self.config.max_sampling_waves
 
         async def attempt(entry: PoolEntry) -> list[SolverTrajectory] | None:
             async with gate:
@@ -196,7 +198,7 @@ class SelfPlayLoop:
                 except Exception:  # noqa: BLE001 - an infrastructure failure costs one environment
                     return None
 
-        while len(batch.groups) < sp.solver_envs_per_batch and batch.waves < self.config.max_sampling_waves:
+        while len(batch.groups) < sp.solver_envs_per_batch and batch.waves < wave_limit:
             need = sp.solver_envs_per_batch - len(batch.groups)
             entries = self.pool.sample(need + self.config.oversample_envs, self.rng, exclude=tried)
             if not entries:
@@ -288,6 +290,8 @@ class SelfPlayLoop:
                 empty += 1
                 self.log("solver_step_empty", step=step, envs_tried=batch.envs_tried,
                          infra_errors=batch.infra_errors, groups=batch.stats.to_dict())
+                if self.state.solver_steps >= self.config.total_solver_steps:
+                    break
                 if empty >= self.config.max_empty_solver_steps:
                     raise RuntimeError(f"no solver group with reward variance in {empty} tries at "
                                        f"step {step}; the pool is degenerate for this solver")

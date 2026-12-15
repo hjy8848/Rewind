@@ -176,6 +176,10 @@ class StaircaseState(JsonRecord):
     bottleneck_id: str | None = None
     depth: NonNegativeInt = 0
     parent_bottleneck_id: str | None = None
+    online_pending: bool = False
+    online_k0_mean: Reward | None = None
+    online_search_groups: NonNegativeInt | None = None
+    online_reject_reason: str | None = None
 
     @field_validator("probe_stats", mode="before")
     @classmethod

@@ -15,6 +15,7 @@ from typing import Protocol, TypedDict, runtime_checkable
 
 from autoenvscaling.calibration.solver import SolverEndpoint
 from autoenvscaling.config import Settings
+from autoenvscaling.pool import RETIRED
 from autoenvscaling.rewind.calibration.calibrator import calibrate
 from autoenvscaling.rewind.evaluation.heldout_runner import (
     configure_heldout_contamination,
@@ -179,14 +180,15 @@ class ConfirmsSolverUpdates(Protocol):
 
 class BudgetedLoop(SelfPlayLoop):
     def __init__(self, *args, ledger, adaptive_oversampling=False, bottleneck=None,
-                 require_full_batch=False, background_generation=False, **kwargs):
+                 require_full_batch=False, background_generation=False, online_calibration=False, **kwargs):
         self.ledger = ledger
         self.adaptive_oversampling = adaptive_oversampling
         self.bottleneck = bottleneck
         self.require_full_batch = require_full_batch
         self.background_generation = background_generation
+        self.online_calibration = online_calibration
         self.generation_task = None
-        self.policy_lock = asyncio.Lock() if background_generation else None
+        self.policy_lock = asyncio.Lock() if background_generation and not online_calibration else None
         super().__init__(*args, **kwargs)
         self.update_receipts = self.trainer if isinstance(self.trainer, ConfirmsSolverUpdates) else None
         self.recent_batches: deque[tuple[int, int]] = deque(maxlen=8)
@@ -210,6 +212,21 @@ class BudgetedLoop(SelfPlayLoop):
     def _stop_with_current_checkpoint(self):
         self.config.total_solver_steps = self.state.solver_steps
         self.schedule = replace(self.schedule, total_solver_steps=self.state.solver_steps)
+
+    async def _collect_rollouts(self, endpoint, step):
+        if not self.online_calibration:
+            return await super().collect_solver_batch(endpoint, step)
+        batch = SolverBatch()
+        target = self.settings.selfplay.solver_envs_per_batch if self.require_full_batch else 1
+        for _ in range(32):
+            batch = await super().collect_solver_batch(endpoint, step, batch=batch)
+            if len(batch.groups) >= target or self.ledger.should_stop():
+                break
+            kept = {group.group_id for group in batch.groups}
+            available = sum(entry.task_id not in kept for entry in self.pool.active())
+            if len(kept) + available < target:
+                break
+        return batch
 
     async def collect_solver_batch(self, endpoint, step):
         if self.generation_task is not None and self.generation_task.done():
@@ -235,14 +252,14 @@ class BudgetedLoop(SelfPlayLoop):
             self.config.oversample_envs = extras
         try:
             if self.bottleneck is None:
-                batch = await super().collect_solver_batch(endpoint, step)
+                batch = await self._collect_rollouts(endpoint, step)
             else:
                 priority_slots = min(self.bottleneck.cfg.priority_slots_per_batch,
                                      self.settings.selfplay.solver_envs_per_batch)
                 with self.pool.sampling(
                     priority_slots, count_rollout_variance=self.update_receipts is None,
                 ) as variance_groups:
-                    batch = await super().collect_solver_batch(endpoint, step)
+                    batch = await self._collect_rollouts(endpoint, step)
                 if variance_groups:
                     self.bottleneck.on_rollout_groups(step, variance_groups)
         finally:
@@ -537,13 +554,19 @@ async def run(args, config):
         pool.bottleneck = bottleneck
         for path in (state_path, args.out / "generated_tasks.jsonl", args.out / "generated_task_audit.jsonl"):
             discard_partial_line(path)
+    elif online:
+        discard_partial_line(state_path)
+        discard_partial_line(args.out / "generated_tasks.jsonl")
+        discard_partial_line(args.out / "generated_task_audit.jsonl")
     loop = BudgetedLoop(settings, LoopConfig(
         mode=mode_config, train_proposer=False, total_solver_steps=args.dry_run_steps or args.steps,
+        max_empty_solver_steps=1 if online else LoopConfig.max_empty_solver_steps,
         proposer_model=proposer_model,
         max_concurrent_solver_envs=concurrency, solver_chat=chat, seed=config["seed"],
     ), pool=pool, trainer=trainer, run_dir=args.out, ledger=ledger,
         adaptive_oversampling=config.get("adaptive_oversampling", False), bottleneck=bottleneck,
-        require_full_batch=config.get("require_full_solver_batch", False), background_generation=background)
+        require_full_batch=config.get("require_full_solver_batch", False), background_generation=background,
+        online_calibration=online)
     loop.schedule = replace(loop.schedule, refresh_pool=True)
     if isinstance(trainer, FixedEndpointTrainer):
         trainer.next_index = loop.state.solver_steps
@@ -561,8 +584,12 @@ async def run(args, config):
                            neutral=neutral, condition=condition, bottleneck=bottleneck,
                            online_calibration=online)
     rollout_revisions = {}
+    retirements = {}
     for row in load_jsonl_rows(state_path, allow_truncated_tail=True):
-        pool.staircase[row["task_id"]] = StaircaseState.model_validate(row["state"])
+        state = StaircaseState.model_validate(row["state"])
+        pool.staircase[state.task_id] = state
+        if state.online_reject_reason:
+            retirements.setdefault(state.task_id, (row["step"], state.online_reject_reason))
         if bottleneck is not None:
             rollout_revisions[row["task_id"]] = row.get("bottleneck_event_number", 0)
     if bottleneck is not None:
@@ -585,13 +612,18 @@ async def run(args, config):
                                                    out=args.out, neutral=neutral, base_turns=base_turns,
                                                    held_out=held_out, concurrency=concurrency,
                                                    proposer_cfg=proposer_cfg, bottleneck=bottleneck,
-                                                   policy_lock=loop.policy_lock)
+                                                   policy_lock=loop.policy_lock, background_generation=background)
     if online:
         for parsed in tasks:
             entry = pool.admit(HarborTask(Path(parsed.task_dir)), source="rewind", copy=False)
-            bridge.tasks[entry.task_id] = parsed
-            if entry.calibration is not None:
-                bridge.add_task(entry.task_id, parsed, CalibrationResult.model_validate(entry.calibration))
+            if entry.task_id not in bridge.tasks and entry.status != RETIRED:
+                result = CalibrationResult.model_validate(entry.calibration) if entry.calibration else None
+                bridge.add_task(entry.task_id, parsed, result)
+        for task_id, (step, reason) in retirements.items():
+            entry = pool.entries.get(task_id)
+            if entry is not None and entry.status != RETIRED:
+                pool._retire(entry, step, reason)
+                pool.promote_reserve(step)
     else:
         await _calibrate_initial_pool(
             tasks, results_path=args.out / "calibration.jsonl", endpoint=endpoint, settings=settings,

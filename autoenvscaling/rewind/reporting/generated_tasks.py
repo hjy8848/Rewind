@@ -12,8 +12,10 @@ from autoenvscaling.rewind.runtime import load_jsonl_rows
 def summarize(paths: list[Path]) -> dict:
     conditions = defaultdict(list)
     for path in paths:
-        rows = load_jsonl_rows(path, allow_truncated_tail=True)
-        for row in {row["trajectory_id"]: row for row in rows}.values():
+        rows = {}
+        for row in load_jsonl_rows(path, allow_truncated_tail=True):
+            rows.setdefault(row["trajectory_id"], {}).update(row)
+        for row in rows.values():
             conditions[row["condition"]].append(row)
 
     summary = {}

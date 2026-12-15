@@ -7,7 +7,7 @@ from pathlib import Path
 
 from autoenvscaling.calibration.solver import run_solver
 from autoenvscaling.pool import ACTIVE, Pool
-from autoenvscaling.rewind.calibration.calibrator import AccountedRunner, calibrate
+from autoenvscaling.rewind.calibration.calibrator import AccountedRunner
 from autoenvscaling.rewind.oracle.validator import (
     record_split_result,
     split_records_path,
@@ -167,15 +167,18 @@ class RolloutBridge:
         self.tasks: dict[str, ParsedTask] = {}
         self.cached_first_groups: dict[str, tuple[int, list[SolverTrajectory]]] = {}
 
-    def add_task(self, entry_id: str, parsed: ParsedTask, result: CalibrationResult, *,
+    def add_task(self, entry_id: str, parsed: ParsedTask, result: CalibrationResult | None = None, *,
                  execution_path: Path | None = None,
                  initial_group: list[SolverTrajectory] | None = None,
                  depth: int = 0, parent_bottleneck_id: str | None = None):
-        if not result.admitted:
+        if result is not None and not result.admitted:
             return
         if self.mode == "rewind" and len(parsed.checked_k) < parsed.n_steps:
             task = HarborTask(execution_path or Path(parsed.task_dir))
             self._restore_splits(task, parsed)
+        if (result is None and self.mode == "rewind" and parsed.n_steps >= 3
+                and len(parsed.checked_k) < parsed.n_steps):
+            raise ValueError(f"Online calibration requires validated Oracle splits for {entry_id}")
         self.tasks[entry_id] = parsed
         if execution_path is not None:
             self.pool.execution_paths[entry_id] = execution_path
@@ -183,12 +186,13 @@ class RolloutBridge:
         if state is None:
             starts = (list(range(max(1, parsed.n_steps))) if self.mode == "text_hint"
                       else list(parsed.startable_k) if self.mode == "rewind" else [0])
+            k_star = result.k_star if result else 0
             state = self.pool.staircase[entry_id] = StaircaseState(
                 task_id=entry_id, n_steps=parsed.n_steps, startable_k=starts,
-                k_star=result.k_star, initial_k_star=result.k_star,
+                k_star=k_star, initial_k_star=k_star, online_pending=result is None,
                 depth=depth, parent_bottleneck_id=parent_bottleneck_id,
             )
-        if initial_group and not state.history and result.policy_version is not None:
+        if initial_group and result is not None and not state.history and result.policy_version is not None:
             self.cached_first_groups[entry_id] = result.policy_version, list(initial_group)
 
     def _restore_splits(self, task: HarborTask, parsed: ParsedTask) -> None:
@@ -209,7 +213,7 @@ class RolloutBridge:
 
     def _record(self, state, *, phase, k, primary, rewards, effective_timeout,
                 baseline=0.0, progress_rewards=None, reused_calibration=False,
-                calibration_version_delta=None):
+                calibration_version_delta=None, online_verdict=None):
         row = {"condition": self.condition, "phase": phase, "step": self.step(), "task_id": state.task_id,
                "n_steps": state.n_steps, "k": k, "k_star": state.k_star,
                "is_primary_k": primary, "valid_group": len(set(rewards)) > 1,
@@ -221,9 +225,58 @@ class RolloutBridge:
                "calibration_version_delta": calibration_version_delta,
                "state": state.model_dump()}
         row.update(bottleneck_id=state.bottleneck_id, depth=state.depth)
+        if online_verdict is not None:
+            rules = self.settings.calibration
+            row.update(online_verdict=online_verdict, k0_mean=state.online_k0_mean,
+                       would_b1_admit=rules.band_low <= state.online_k0_mean <= rules.band_high)
         if self.bottleneck is not None:
             row["bottleneck_event_number"] = self.bottleneck.event_number
-        append_jsonl(self.journal, row, fsync=self.bottleneck is not None)
+        append_jsonl(self.journal, row, fsync=self.bottleneck is not None or online_verdict is not None)
+        if online_verdict is not None:
+            entry = self.pool.entries[state.task_id]
+            if entry.trajectory_id is not None:
+                append_jsonl(self.journal.with_name("generated_task_audit.jsonl"), {
+                    "trajectory_id": entry.trajectory_id, "step": self.step(),
+                    "online_pending": False, "online_verdict": online_verdict,
+                    "k0_mean": state.online_k0_mean, "would_b1_admit": row["would_b1_admit"],
+                    "k_star": state.k_star, "retired": state.online_reject_reason is not None,
+                }, fsync=True)
+
+    def _settle_online_group(self, entry, state, k, primary, rewards, progress, attempts):
+        easier = [start for start in state.startable_k if start > k]
+        rules = self.settings.calibration
+        if state.online_pending:
+            state.online_pending = False
+            mean = state.online_k0_mean = sum(rewards) / len(rewards)
+            if mean > rules.band_high:
+                verdict = "too_easy"
+            elif mean >= rules.band_low:
+                if self.mode != "filter_only":
+                    self._update_staircase(state, k, primary, progress, attempts)
+                return "in_band"
+            elif self.mode == "filter_only":
+                verdict = "too_hard"
+            elif easier:
+                state.online_search_groups = 0
+                state.k_star = state.initial_k_star = easier[len(easier) // 2]
+                return "searching_k"
+            else:
+                verdict = "unrecoverable"
+        elif max(rewards) >= 1.0:
+            state.online_search_groups = None
+            self._update_staircase(state, k, primary, progress, attempts)
+            return "start_found"
+        else:
+            state.online_search_groups += 1
+            if easier and state.online_search_groups < 4:
+                state.k_star = state.initial_k_star = easier[len(easier) // 2]
+                return "searching_k"
+            verdict = "unrecoverable"
+        state.online_search_groups = None
+        state.online_reject_reason = verdict
+        self.pool._retire(entry, self.step(), verdict)
+        self.pool.promote_reserve(self.step())
+        return verdict
 
     def _update_staircase(self, state, k, primary, progress, attempts):
         probe = not primary and state.pending_probe_k == k
@@ -296,23 +349,6 @@ class RolloutBridge:
         return self._finalize_attempts(entry, attempts), endpoint.timeout_sec
 
     async def rollout_fn(self, entry, task, n, endpoint):
-        if self.online_calibration and entry.calibration is None and entry.task_id not in self.pool.staircase:
-            parsed = self.tasks[entry.task_id]
-            captured = []
-            result = await calibrate(
-                task, parsed, configure_solver(endpoint, neutral=self.neutral), self.settings,
-                mode=self.mode, runner=self.runner, ledger=self.ledger, strict=True,
-                offline=self.settings.sandbox.harbor_env == "singularity",
-                base_max_turns=self.base_max_turns,
-                split_records=split_records_path(task, self.settings) if self.mode == "rewind" else None,
-                captured_trajectories=captured, policy_version=self.policy_version(),
-            )
-            entry.calibration = result.model_dump()
-            if not result.admitted:
-                self.pool._retire(entry, self.step(), result.reject_reason)
-                self.pool.promote_reserve(self.step())
-                return []
-            self.add_task(entry.task_id, parsed, result, initial_group=captured)
         state = self.pool.staircase[entry.task_id]
         cached = self.cached_first_groups.pop(entry.task_id, None)
         version_delta = self.policy_version() - cached[0] if cached else None
@@ -333,29 +369,33 @@ class RolloutBridge:
                          calibration_version_delta=version_delta)
             return attempts
 
-        k, primary = (0, True) if self.mode == "filter_only" else self.staircase.sample_rollout_k(
-            state, self.rng
-        )
+        finding_start = state.online_pending or state.online_search_groups is not None
+        k, primary = ((state.k_star, True) if finding_start or self.mode == "filter_only"
+                      else self.staircase.sample_rollout_k(state, self.rng))
         attempts, timeout = await self._draw(entry, task, n, endpoint, k, phase="train")
         rewards = [trial.reward for trial in attempts if trial.reward is not None]
         baseline, prog_rewards = self._progress_rewards(entry.task_id, k, rewards)
-        if prog_rewards and self.mode != "filter_only":
+        verdict = None
+        if finding_start and rewards:
+            verdict = self._settle_online_group(entry, state, k, primary, rewards, prog_rewards, attempts)
+        elif prog_rewards and self.mode != "filter_only":
             mean = sum(prog_rewards) / len(prog_rewards)
             low_threshold = 1 if self.staircase.cfg.ablation_single_step_staircase else 2
             if (primary and mean <= 0.25 and state.consecutive_low + 1 >= low_threshold
+                    and not self.online_calibration
                     and not self.staircase.cfg.ablation_fixed_k
                     and not self.staircase.cfg.ablation_random_k):
                 await self._ensure_next_startable(entry, task, state)
             self._update_staircase(state, k, primary, prog_rewards, attempts)
         self._record(state, phase="train", k=k, primary=primary, rewards=rewards,
                      effective_timeout=timeout, baseline=baseline, progress_rewards=prog_rewards,
-                     calibration_version_delta=version_delta)
+                     calibration_version_delta=version_delta, online_verdict=verdict)
         return attempts
 
     async def review_fn(self, entry, task, endpoint):
-        if self.online_calibration and entry.calibration is None and entry.task_id not in self.pool.staircase:
-            return []
         state = self.pool.staircase[entry.task_id]
+        if state.online_pending or state.online_search_groups is not None:
+            return []
         rules = self.settings.calibration
         k, primary = (0, True) if self.mode == "filter_only" else self.staircase.sample_rollout_k(
             state, self.rng
@@ -377,7 +417,7 @@ class RolloutBridge:
                 low_threshold = 1 if self.staircase.cfg.ablation_single_step_staircase else 2
                 has_next = False
                 if mean <= rules.band_low:
-                    if (state.consecutive_low + 1 >= low_threshold
+                    if (not self.online_calibration and state.consecutive_low + 1 >= low_threshold
                             and not self.staircase.cfg.ablation_fixed_k
                             and not self.staircase.cfg.ablation_random_k):
                         has_next = (await self._ensure_next_startable(entry, task, state)) is not None

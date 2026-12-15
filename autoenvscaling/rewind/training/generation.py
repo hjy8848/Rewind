@@ -395,12 +395,13 @@ class RewindGenerationPipeline(GenerationPipeline):
 
     def __init__(self, *args, persist_state: bool = False, record_generated=None,
                  task_assignments=None, bottleneck=None, restore_exercises=None,
-                 completed_step=None, **kwargs):
+                 completed_step=None, online_calibration=False, **kwargs):
         self.persist_state = persist_state
         self.record_generated = record_generated
         self.task_assignments = {} if task_assignments is None else task_assignments
         self.bottleneck, self.restore_exercises = bottleneck, restore_exercises
         self.completed_step = completed_step
+        self.online_calibration = online_calibration
         self.exercise_chains = {}
         super().__init__(*args, **kwargs)
 
@@ -421,9 +422,10 @@ class RewindGenerationPipeline(GenerationPipeline):
 
     async def run_round(self, assignments, **kwargs):
         result = await super().run_round(assignments, **kwargs)
+        if self.online_calibration or self.exercise_chains:
+            self.restore_exercises()
         if self.exercise_chains:
             # Upstream admission and pool.save() have committed the chosen digest owners.
-            self.restore_exercises()
             for (bottleneck_id, sample), chain in sorted(self.exercise_chains.items()):
                 final = chain[-1]
                 entry = self.pool.entries.get(final.task_digest)
@@ -455,7 +457,7 @@ class RewindGenerationPipeline(GenerationPipeline):
         return chain
 
     async def _run_fresh_chain(self, assignment, *, sample, round_dir, workspace_dir, sink):
-        if self.persist_state:
+        if self.persist_state and not self.online_calibration:
             return await super().run_chain(
                 assignment, sample=sample, round_dir=round_dir,
                 workspace_dir=workspace_dir, sink=sink,
@@ -485,7 +487,8 @@ class RewindGenerationPipeline(GenerationPipeline):
                 break
             traj.trajectory_id = traj.trajectory_id or trajectory_id
             traj.revision = revision
-            # Deliberately omit save_persistent when persist_state is False.
+            if self.persist_state:
+                ws.save_persistent(episode_dir, self.state_dir)
             try:
                 validation, calibration = await self.score(traj)
             except Exception as exc:  # noqa: BLE001 - host checks hit infrastructure errors too
@@ -496,10 +499,13 @@ class RewindGenerationPipeline(GenerationPipeline):
                 break
             traj.validation = validation.to_dict()
             traj.calibration = calibration.to_dict() if calibration is not None else None
-            traj.reward = None if validation.infra_error else proposer_reward(validation, calibration)
+            admitted_pending = self.online_calibration and validation.passed
+            traj.reward = None if validation.infra_error else proposer_reward(
+                validation, True if admitted_pending else calibration,
+            )
             chain.append(traj)
             sink(traj)
-            if not should_revise(validation, calibration, revision, self.settings):
+            if admitted_pending or not should_revise(validation, calibration, revision, self.settings):
                 break
             feedback = revision_feedback(validation, calibration)
             if traj.task_dir and Path(traj.task_dir).is_dir():
@@ -520,8 +526,10 @@ def generation_factory(
     proposer_cfg: ProposerStreamlineConfig | None = None,
     bottleneck=None,
     policy_lock=None,
+    background_generation=False,
 ):
     cfg = proposer_cfg or ProposerStreamlineConfig()
+    online = getattr(bridge, "online_calibration", False)
 
     def factory(proposer, endpoint):
         endpoint = configure_solver(endpoint, neutral=neutral)
@@ -556,6 +564,13 @@ def generation_factory(
                 "validate": 0.0,
                 "calibrate": result.api_cost_usd if result else 0,
             }
+            pending = online and parsed is not None and validation is not None and validation.passed
+            if pending:
+                append_jsonl(generated_path, {
+                    "entry_id": traj.task_digest, "task": parsed.model_dump(),
+                    "online_pending": True, "trajectory_id": traj.trajectory_id,
+                    "depth": int(bottleneck_id is not None), "parent_bottleneck_id": bottleneck_id,
+                }, fsync=True)
             if bottleneck_id is not None:
                 traj.usage["bottleneck_check_cost_usd"] = costs["calibrate"]
                 if result is not None and result.admitted:
@@ -571,9 +586,10 @@ def generation_factory(
                 "condition": bridge.condition,
                 "bottleneck_id": bottleneck_id,
                 "validation_passed": validation.passed if validation else None,
-                "admitted": result.admitted if result else None,
+                "admitted": result.admitted if result else True if pending else None,
+                "online_pending": pending,
                 "would_b1_admit": result.would_b1_admit if result else None,
-                "k_star": result.k_star if result else None,
+                "k_star": result.k_star if result else 0 if pending else None,
                 "oracle_steps": oracle_steps, "api_cost_usd": sum(costs.values()),
                 "api_cost_breakdown_usd": costs,
             }, fsync=True)
@@ -650,7 +666,8 @@ def generation_factory(
                     original.path, work, original.task_id, bases, bridge.ledger,
                 )
             parsed = await validate_task(task, settings, runner, ledger=bridge.ledger,
-                                         records=work / "validation.jsonl", concurrency=concurrency)
+                                         records=work / "validation.jsonl", concurrency=concurrency,
+                                         lazy_splits=not (online and bridge.mode == "rewind"))
             if parsed is None:
                 return ValidationReport(original.task_id, [
                     CheckResult("rewind_shared_validation", False, "Oracle admission or stability failed")
@@ -670,6 +687,8 @@ def generation_factory(
             return report
 
         async def admission(original, solver, settings):
+            if online:
+                return None
             key = original.digest()
             task, parsed = staged[original.path]
             captured = []
@@ -712,8 +731,9 @@ def generation_factory(
             calibrate_fn=admission, workspace_fn=workspace_builder,
             persist_state=cfg.persist_state, record_generated=record_generated,
             task_assignments=task_assignments, bottleneck=bottleneck,
-            restore_exercises=lambda: restore_generated(generated_path, bridge, exercises_only=True),
-            completed_step=bridge.policy_version if policy_lock is not None else None,
+            restore_exercises=lambda: restore_generated(generated_path, bridge, exercises_only=not online),
+            completed_step=bridge.policy_version if background_generation else None,
+            online_calibration=online,
             max_concurrent_chains=concurrency,
         )
 
@@ -727,12 +747,17 @@ def restore_generated(path: Path, bridge, *, exercises_only=False):
         parent = row.get("parent_bottleneck_id")
         if exercises_only and parent is None:
             continue
-        if parent is not None:
+        pending = row.get("online_pending", False)
+        if parent is not None or pending:
             entry = bridge.pool.entries.get(row["entry_id"])
             if (entry is None or entry.trajectory_id != row["trajectory_id"]
                     or entry.task_id in bridge.tasks):
                 continue
         parsed = ParsedTask.model_validate(row["task"])
+        if pending:
+            bridge.add_task(row["entry_id"], parsed, execution_path=Path(parsed.task_dir),
+                            depth=row.get("depth", 0), parent_bottleneck_id=parent)
+            continue
         result = CalibrationResult.model_validate(row["calibration"])
         group = row.get("first_group", []) if result.policy_version == bridge.policy_version() else []
         bridge.add_task(row["entry_id"], parsed,
