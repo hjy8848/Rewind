@@ -16,6 +16,7 @@ Shared operational notes across agents. **Never commit API keys or secrets here.
     - `harbor/agents/installed/pi.py`: skips `nvm`/`npm` install when `command -v pi` succeeds; otherwise uploads host tarball `/root/hejingyu/cache/node-pi.tar.gz` (383 MB, extracted from `litecoder-base:latest` `/opt/node`) and symlinks `node`/`npm`/`npx`/`pi` into `/usr/local/bin/`. Also makes `. ~/.nvm/nvm.sh` optional.
     - Local TB 2.1 contamination dataset: `/root/hejingyu/datasets/tb21-instructions` (89 tasks; export `AES_VALIDATION_HELDOUT_DATASET=/root/hejingyu/datasets/tb21-instructions` and `LITELLM_LOCAL_MODEL_COST_MAP=True`).
   - `docker compose v2.29.7` is installed at `/root/hejingyu/.docker/cli-plugins/docker-compose`.
+  - The 2026-12-15 TMax pilot did not find the shared Compose plugin at launch. It supplied Compose v2.29.7 under its run-specific `DOCKER_CONFIG` and used `rewind-net`; verify `docker compose version` under the selected config before starting new trials. The pilot's Harbor Docker backend rejected the TMax export's `no-network` setting; the three staged fixtures were converted to Docker-compatible `public` mode.
 - **Prebuilt images on `a3`**:
   - `ghcr.io/msr-orchard/autoenvscaling-proposer:latest` (2.11 GB, built with `pi 0.80.6`, `harbor 0.23.0`, pinned `create-task` skill, `solver_model`).
   - `litecoder-base:latest` (`ubuntu:24.04` + `uv` + `/opt/openhands-venv` + `node v22.19.0` + `pi 0.80.6`).

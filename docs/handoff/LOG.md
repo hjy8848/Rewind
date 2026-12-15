@@ -291,3 +291,10 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - **Why**: First live run of `pddl-bottleneck-short-v1` (`short_8_30.jsonl`, `parallel_collect=true`, `adaptive_wave=true`, `budget_cap=64`, `stop=["</actions>"]`, `1024` tok) ran **768 rollouts (4 waves × 24 envs) in 20 min (~5.0 min/wave, ~5.5× faster than `pddl-bottleneck-online-v1`)**, then exited on `RuntimeError: No group with reward variance at step 1` because 4 waves on a fresh 128-task `k=0` pool calibrated 75 tasks and only re-sampled 21 at midpoint without hitting a variance group yet.
 - **Change** (`autoenvscaling/rewind_pddl/rewind/loop.py`): Raised `max_tries` under `online_calibration=true` from `4` to `32`, and added `or not self.pool.active()` to the early-exit check so an emptied pool stops immediately.
 - **Verification**: `.venv/bin/pytest tests/rewind_pddl/ -q` passed (`34 passed, 6 skipped`); synced to `npu30971` and relaunched `pddl-bottleneck-short-v1`.
+
+## 2026-12-15 — Codex, rewind-phase-2-3 (`017218d`, TMax Terminal restart)
+
+- Added TMax inventory and Harbor Oracle validation commands, first-sampled seed calibration with same-policy group reuse, background fixed-Proposer generation, and an eight-group Terminal veRL profile. Pool review is still synchronous, and generated-task calibration shares the weight publication lock.
+- Staged the checksum-verified TMax archive and 978 provisional candidates on `a3` under `/root/hejingyu/datasets/tmax-terminal-restart`. Two of three authored three-step Oracles passed the shared Docker validation with legal starts `0, 1, 2` (120 s and 139 s). The third failed its original verifier. Artifacts are under `pilot-S1QbJt`.
+- Local Python 3.12 test suite: 524 passed, 25 skipped. No Terminal solver rollout or RL update was run. The 8 NPUs on `npu30971` were occupied by the running PDDL experiment.
+- Next: validate more seeds and freeze a holdout manifest, then use an available eight-card window for one real Qwen3-8B update with thinking enabled. Measure usable-group yield and token lengths before fixing workload limits.
