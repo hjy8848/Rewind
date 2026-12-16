@@ -69,11 +69,16 @@ def _run(library, servers, initial, calls):
     return results, states
 
 
-def build_task(library: ToolLibrary, spec: dict, *, observation_chars: int = OBSERVATION_CHARS) -> ToolCallTask:
+def build_task(library: ToolLibrary, spec: dict, *, observation_chars: int = OBSERVATION_CHARS,
+               free_wording: bool = False) -> ToolCallTask:
     """Replay the reference twice and keep the task only if it is usable as a REWIND oracle.
 
     If the spec carries `expected` (a stored final state), the replay must reproduce it; otherwise
     the replayed final state becomes the expected one.
+
+    A task whose reference composes text of its own (a note, a message, a search phrase that appears
+    nowhere before) cannot be graded objectively and is rejected unless `free_wording` is set, which
+    leaves such text to the verifier's lexical check.
     """
     servers = list(dict.fromkeys(spec["servers"]))
     calls = [{"name": call["name"], "arguments": call.get("arguments") or {},
@@ -109,12 +114,17 @@ def build_task(library: ToolLibrary, spec: dict, *, observation_chars: int = OBS
         raise InvalidTask(f"{type(exc).__name__}: {str(exc)[:300]}") from exc
     if observation_chars and max(map(len, results)) > observation_chars:
         raise InvalidTask("A reference observation is too long to show completely")
+    composed = composed_arguments(instruction, calls, results)
+    if not free_wording and any(composed):
+        names = sorted({f"{call['name']}.{name}" for call, free in zip(calls, composed) for name in free})
+        raise InvalidTask(f"Free wording cannot be graded objectively: {', '.join(names)} must appear "
+                          "word for word in the request or an earlier result")
 
     task = ToolCallTask(
         spec["task_id"], servers, instruction, spec["initial"], calls, library,
         verifier=spec.get("verifier", "calls_and_state"), depth=spec.get("depth", 0),
         parent_bottleneck_id=spec.get("parent_bottleneck_id"), expected=states[-1], results=results,
-        composed=composed_arguments(instruction, calls, results),
+        composed=composed,
     )
     signature = [(c["name"], repr(sorted(c["arguments"].items()))) for c in calls]
     for k in range(len(calls)):

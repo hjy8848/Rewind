@@ -42,6 +42,8 @@ FORMAT = """Reply with EXACTLY ONE <task>...</task> block holding one JSON objec
 Rules:
 - The request must not mention tool names and must not contain answers the tools are supposed to find.
 - `calls` must solve the request from `initial_state`, run without errors, and give the same result every time.
+- Every title, note, message, description or search phrase given to a tool must appear word for word in the
+  request or in an earlier result; the agent is never asked to compose text of its own.
 - Use %(min_calls)s to %(max_calls)s calls; at least %(min_dependent)s call must need a value returned by an earlier call.
 - Do not rely on the current date or on randomly generated ids."""
 NEW_TOOLS = """

@@ -368,3 +368,10 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - `ToolLibrary` pins UTC+8; `pool_v1.jsonl` is now 287 rows (807 and 1103 reproduce under UTC+8), `pool_capacity = 287`.
 - Tests on a3: toolcall + appworld + pddl 102 passed, 6 skipped; on the real pool the reference passes and doing nothing fails at all 1462 starts; reworded passes 55/55, "ok"/unrelated text fails 55/55; four arms ran 12 steps each with a scripted Solver. No model used. No existing (non-toolcall) source file changed; `harbor` tests not run (not installable on a3).
 - Next: Qwen3-8B pass-rate pilot on the pool, and read some of its "failed" transcripts to check the verifier.
+
+## 2026-12-16 — Claude, rewind-phase-2-3 (`rewind_toolcall`: composed-text tasks left out, pool 232)
+
+- User decision: run experiments on tasks that can be graded objectively. `build_task` now rejects a task whose reference composes text (messages, notes, search phrases) unless `free_wording=True`; data build, Proposer validation and pool restore all go through it, and the Proposer prompt asks for verbatim wording. `pool_v1.jsonl` = 232 rows, `pool_capacity = 232`.
+- Tests on a3: toolcall + appworld + pddl 104 passed, 6 skipped; reference passes and no-op fails at all 1160 starts; a repeated look-up passes 222/222; four arms ran 12 steps each with a scripted Solver. No model used.
+- Gotcha: 14 of the 232 still have an exact-match argument a model may reasonably write differently (Airtable filter formulas, "Sacramento, CA", optional/default arguments). Not excluded; check them in real transcripts.
+- Next: Qwen3-8B inference-only pass-rate pilot on the 232 tasks (needs a GPU/NPU and the user's go-ahead; a small script around `run_episode` against an OpenAI-compatible endpoint is still to be written).

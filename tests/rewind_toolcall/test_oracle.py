@@ -84,7 +84,7 @@ def meeting_task(text="Meeting at 14:00 tomorrow, please be on time. Room 305.")
     data["instruction"] = [{"role": "user", "content": "Reserve 'Volume 0 of the Harbor Atlas', then leave a "
                                                        "note that the team meets tomorrow at 14:00 in room 305."}]
     data["calls"][3]["arguments"] = {"text": text}
-    return build_task(library(), data)
+    return build_task(library(), data, free_wording=True)
 
 
 def play(task, calls):
@@ -113,9 +113,16 @@ def test_chinese_wording_is_compared_by_character_pairs():
     assert play(task, with_note(task, "今晚一起吃饭吧"))["reward"] == 0
 
 
+def test_tasks_that_need_composed_wording_are_rejected_by_default():
+    data = spec()
+    data["calls"][3]["arguments"] = {"text": "Shelf S-042"}  # "S-042" is in a result, the phrase is not
+    with pytest.raises(InvalidTask, match="Free wording.*Library-add_note.text"):
+        build_task(library(), data)
+
+
 def test_wording_the_user_dictated_stays_exact():
-    task = build_task(library(), spec())  # "Shelf S-042" comes from a result, the title from the user
-    assert task.composed[0] == {}
+    task = build_task(library(), spec())  # "S-042" comes from a result, the title from the user
+    assert not any(task.composed)
     data = spec()
     data["instruction"][0]["content"] += " Write exactly: keep this dry"
     data["calls"][3]["arguments"] = {"text": "keep this dry"}

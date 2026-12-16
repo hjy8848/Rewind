@@ -34,7 +34,7 @@ def run_validate(data, tmp_path, *, assignment=None, lib=None, holdout=None, **c
 def test_a_valid_proposal_gets_its_oracle_and_verifier_from_replay(tmp_path):
     task = run_validate(spec(5), tmp_path)
     assert task.startable_k == [0, 1, 2, 3] and task.expected["Library"]["loans"] == ["B-577"]
-    assert dependent_calls(task) == 1  # only get_book needs an id that just the search returned
+    assert dependent_calls(task) == 2  # get_book needs the searched id, the note needs the shelf it read
 
 
 @pytest.mark.parametrize("change, reason", [
@@ -42,8 +42,12 @@ def test_a_valid_proposal_gets_its_oracle_and_verifier_from_replay(tmp_path):
     (lambda s: s["calls"][2]["arguments"].update(book_id="ghost"), "failed"),
     (lambda s: s["instruction"][0].update(content="Call Library-get_book now."), "tool calls"),
     (lambda s: s["instruction"][0].update(content=spec(0)["instruction"][0]["content"]), "duplicates"),
-    (lambda s: s["instruction"][0].update(content="Reserve B-577 and note S-542."), "earlier call"),
-    (lambda s: s["calls"][3]["arguments"].update(text=f"today {date.today().isoformat()}"), None),
+    (lambda s: s["instruction"][0].update(
+        content="Find 'Volume 5 of the Harbor Atlas', reserve B-577 and note S-542."), "earlier call"),
+    (lambda s: s["calls"][3]["arguments"].update(text="A note of its own"), "Free wording"),
+    (lambda s: (s["instruction"][0].update(content=s["instruction"][0]["content"]
+                                           + f" Also note 'today {date.today().isoformat()}'."),
+                s["calls"][3]["arguments"].update(text=f"today {date.today().isoformat()}")), None),
 ])
 def test_bad_proposals_are_rejected(tmp_path, change, reason):
     data = spec(5)
@@ -68,7 +72,7 @@ def test_unreadable_and_evaluation_overlapping_proposals(tmp_path):
 def test_exercise_must_not_be_solved_by_the_parent_segment(tmp_path):
     assignment = Assignment("bn", "test/0", 0.0, extra={"bottleneck_id": "bn", "k_b": 0, "k_star": 4})
     copy_of_parent = spec(0, title=spec(0)["calls"][0]["arguments"]["title"])
-    copy_of_parent["instruction"][0]["content"] = "Do the very same reservation again, please."
+    copy_of_parent["instruction"][0]["content"] = "Once more, reserve 'Volume 0 of the Harbor Atlas'."
     with pytest.raises(Rejected, match="parent's own segment"):
         run_validate(copy_of_parent, tmp_path, assignment=assignment)
     task = run_validate(spec(6), tmp_path, assignment=assignment)

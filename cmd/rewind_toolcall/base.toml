@@ -1,7 +1,7 @@
 # Shared by all four arms; `--arm` sets the curriculum mode, synthesis and bottleneck switch.
 # Values are starting points that no real-model run has tuned yet.
 seed = 0
-pool_capacity = 287         # the whole initial pool is active; retirements open synthesis slots
+pool_capacity = 232        # the whole initial pool is active; retirements open synthesis slots
 total_steps = 200
 envs_per_batch = 8
 group_size = 8

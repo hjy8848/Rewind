@@ -25,7 +25,7 @@ def spec(index: int = 0, *, title: str | None = None) -> dict:
         {"name": "Library-search_books", "arguments": {"title": title, "limit": 5}, "masked_arguments": ["limit"]},
         {"name": "Library-get_book", "arguments": {"book_id": f"B-{index}77"}},
         {"name": "Library-reserve_book", "arguments": {"book_id": f"B-{index}77"}},
-        {"name": "Library-add_note", "arguments": {"text": f"Shelf S-{index}42"}},
+        {"name": "Library-add_note", "arguments": {"text": f"S-{index}42"}},
     ]
     return {"task_id": f"test/{index}", "servers": ["Library"],
             "instruction": [{"role": "user", "content": f"Please reserve '{title}' and note its shelf."}],
