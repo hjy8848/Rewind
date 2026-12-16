@@ -339,3 +339,9 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - Official task `e3d6c94_3` scored 1/9 checks at `k=0` and 3/9 at `k=1`. Neither rollout completed the full task. Output counts were 4055 and 3651, including reasoning. The API returned reasoning text and omitted its token subtotal. Parent-process wall times were 246.162 s and 225.001 s. The timing fix landed after the retry. The records are in `a3:/root/hejingyu/appworld/pilot-30971-fixed-EQmC0a/`.
 - Tests passed on the full-suite retry with 540 passed and 25 skipped. The first run had one PDDL planner test timeout. A separate check against the real AppWorld SDK verified that the clock advances under its frozen time.
 - Next, run the 64-rollout Easy pilot with a fresh output directory and the updated solver on a3. Measure token and latency distributions and count usable groups before attempting the first veRL update.
+
+## 2026-12-16 16:48 — Gemini, rewind-phase-2-3 (Use official AppWorld ReAct prompt in `rewind_appworld/solver.py`)
+
+- Replaced the hand-written 15-line `SYSTEM_PROMPT` in `autoenvscaling/rewind_appworld/solver.py` with AppWorld's verbatim official `experiments/prompts/react_code_agent/instructions.txt` (vendored at `autoenvscaling/rewind_appworld/official_react_instructions.txt`), parsed into strictly alternating `user`/`assistant` chat messages via `build_initial_messages(world)` with all placeholders (`main_user.*`, `app_descriptions`, `instruction`) rendered and a single REWIND intermediate-state reminder added to Section A.
+- Recorded `prompt_messages` in `run_episode()` and updated `training_rows()` to start at `episode.get("prompt_messages", 0)` so loss is NEVER placed on the official few-shot demonstration assistant turns.
+- Added `test_official_react_prompt_renders_alternating_messages` in `tests/rewind_appworld/test_solver.py`. Verification: `.venv/bin/pytest tests/rewind_appworld/ -v` passed (**13 passed in 1.83s**).

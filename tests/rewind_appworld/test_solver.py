@@ -6,7 +6,14 @@ from types import SimpleNamespace
 
 from autoenvscaling.rewind_appworld.pilot import select_specs, summarize
 from autoenvscaling.rewind_appworld.rollout import RolloutSpec, run_many, run_one
-from autoenvscaling.rewind_appworld.solver import EpisodeConfig, clip, extract_code, run_episode, training_rows
+from autoenvscaling.rewind_appworld.solver import (
+    EpisodeConfig,
+    build_initial_messages,
+    clip,
+    extract_code,
+    run_episode,
+    training_rows,
+)
 from autoenvscaling.rewind_pddl.solver.client import Completion
 from autoenvscaling.training.verl.worker import encode_row
 
@@ -114,6 +121,20 @@ def test_turn_rows_put_loss_only_on_the_generated_reply():
                        "<think>THINK-TWO</think>```python\nsecond\n```<|im_end|>"]
     result["turn_log"][0]["finish_reason"] = "length"
     assert [r["solver_step"] for r in training_rows(result, group_id="g", advantage=0.5)] == [2]
+
+
+def test_official_react_prompt_renders_alternating_messages():
+    world = FakeWorld([])
+    msgs = build_initial_messages(world)
+    assert len(msgs) >= 19 and msgs[0]["role"] == "user" and msgs[-1]["role"] == "user"
+    for a, b in zip(msgs, msgs[1:]):
+        assert a["role"] != b["role"], "consecutive same-role messages break Qwen3 chat template"
+    joined = "\n".join(m["content"] for m in msgs)
+    assert "{{" not in joined
+    assert "Ann Lee" in msgs[-1]["content"] and "Do it" in msgs[-1]["content"]
+    assert "D. Task-completion instructions:" in msgs[-1]["content"]
+    assert "omit the answer argument" in msgs[-1]["content"]
+    assert "Part of the work may already be done." in msgs[-1]["content"]
 
 
 def test_extract_code_ignores_thinking():
