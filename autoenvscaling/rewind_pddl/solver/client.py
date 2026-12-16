@@ -16,6 +16,8 @@ class Completion:
     cost_usd: float = 0.0
     reasoning: str = ""
     finish_reason: str = ""
+    prompt_token_ids: list[int] | None = None
+    response_token_ids: list[int] | None = None
 
 
 class InferenceError(RuntimeError):
@@ -24,10 +26,11 @@ class InferenceError(RuntimeError):
 
 class Client:
     def __init__(self, url: str, model: str, *, key_env: str = "AES_SOLVER_API_KEY",
-                 concurrency: int = 256, timeout: float = 1200):
+                 concurrency: int = 256, timeout: float = 1200, return_token_ids: bool = False):
         self.model = model
         self._url = url.rstrip("/") + "/chat/completions"
         self._gate = asyncio.Semaphore(concurrency)
+        self._return_token_ids = return_token_ids
         self._http = httpx.AsyncClient(timeout=timeout, limits=httpx.Limits(max_connections=concurrency),
                                        headers={"Authorization": f"Bearer {environ.get(key_env, 'EMPTY')}"})
 
@@ -44,6 +47,8 @@ class Client:
                 "temperature": temperature, "seed": seed}
         if thinking is not None:
             body["chat_template_kwargs"] = {"enable_thinking": thinking}
+        if self._return_token_ids:
+            body["return_token_ids"] = True
         if stop:
             body["stop"] = list(stop)
         for attempt in range(3):
@@ -78,4 +83,4 @@ class Client:
                           usage.get("completion_tokens") or 0, details.get("reasoning_tokens") or 0,
                           float(usage.get("cost") or payload.get("cost") or 0),
                           message.get("reasoning_content") or message.get("reasoning") or "",
-                          finish_reason)
+                          finish_reason, payload.get("prompt_token_ids"), choice.get("token_ids"))

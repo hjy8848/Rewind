@@ -22,6 +22,17 @@ _END = "<|im_end|>"
 
 def encode_row(tokenizer, row, max_tokens, *, disable_thinking: bool = False):
     messages = row["messages"]
+    if sampled := (row.get("metadata") or {}).get("appworld_rollout_tokens"):
+        prompt = sampled["prompt"]
+        response = sampled["response"]
+        expected = tokenizer.apply_chat_template(
+            messages[:-1], tokenize=True, return_dict=False, add_generation_prompt=True, enable_thinking=True,
+        )
+        if disable_thinking or prompt != expected:
+            raise ValueError("AppWorld rollout prompt token IDs differ from the Qwen training template")
+        if not response or len(prompt) + len(response) > max_tokens:
+            raise ValueError("AppWorld sampled reply does not fit the veRL context limit")
+        return prompt, response, [1] * len(response)
     if disable_thinking:
         try:
             rendered = tokenizer.apply_chat_template(
@@ -59,13 +70,24 @@ def encode_row(tokenizer, row, max_tokens, *, disable_thinking: bool = False):
 
 def training_batch(tokenizer, rows, *, max_tokens, ranks, disable_thinking: bool = False):
     """Return the veRL tensor fields, plus real groups with a policy gradient."""
+    per_episode = {}
+    for row in rows:
+        if (row.get("metadata") or {}).get("appworld_rollout_tokens"):
+            episode = row["trajectory_id"]
+            per_episode[episode] = per_episode.get(episode, 0) + 1
+    if per_episode and sum(per_episode.values()) != len(rows):
+        raise ValueError("AppWorld's per-episode loss weighting requires sampled IDs on every row")
     samples = []
     group_ids = {}
     for row in rows:
         encoded = encode_row(tokenizer, row, max_tokens, disable_thinking=disable_thinking)
         if encoded is not None:
             prompt, response, mask = encoded
-            samples.append((prompt, response, mask, row["advantage"]))
+            advantage = row["advantage"]
+            if per_episode:
+                # veRL averages token means across rows. Give each episode the same total weight.
+                advantage *= len(rows) / (len(per_episode) * per_episode[row["trajectory_id"]])
+            samples.append((prompt, response, mask, advantage))
             if row["advantage"] != 0 and any(mask):
                 group_ids[row["group_id"]] = None
     if not group_ids:

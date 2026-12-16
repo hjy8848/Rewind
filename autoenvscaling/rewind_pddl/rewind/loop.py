@@ -57,6 +57,8 @@ async def solver(endpoint):
 
 
 class PDDLLoop:
+    make_group = staticmethod(make_group)
+
     def __init__(self, cfg, pool, trainer, rollouts, ledger, out, *, client_factory=solver, generate=None):
         self.cfg, self.pool, self.trainer = cfg, pool, trainer
         self.rollouts, self.ledger, self.out = rollouts, ledger, out
@@ -285,7 +287,7 @@ class PDDLLoop:
                 if probe and self.bottleneck is not None:
                     self.bottleneck.observe_probe(state, k, [t.to_solver_trajectory() for t in trials])
                     self.bottleneck.on_parent_probe(state, k, state.k_star == k, step=self.step)
-                if group := make_group(entry.task_id, k, step, trials):
+                if group := self.make_group(entry.task_id, k, step, trials):
                     groups.append(group)
         if self.cfg.parallel_collect:
             self._wave_stats.append((len(seen), len(groups)))

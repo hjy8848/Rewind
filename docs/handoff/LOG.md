@@ -345,3 +345,10 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - Replaced the hand-written 15-line `SYSTEM_PROMPT` in `autoenvscaling/rewind_appworld/solver.py` with AppWorld's verbatim official `experiments/prompts/react_code_agent/instructions.txt` (vendored at `autoenvscaling/rewind_appworld/official_react_instructions.txt`), parsed into strictly alternating `user`/`assistant` chat messages via `build_initial_messages(world)` with all placeholders (`main_user.*`, `app_descriptions`, `instruction`) rendered and a single REWIND intermediate-state reminder added to Section A.
 - Recorded `prompt_messages` in `run_episode()` and updated `training_rows()` to start at `episode.get("prompt_messages", 0)` so loss is NEVER placed on the official few-shot demonstration assistant turns.
 - Added `test_official_react_prompt_renders_alternating_messages` in `tests/rewind_appworld/test_solver.py`. Verification: `.venv/bin/pytest tests/rewind_appworld/ -v` passed (**13 passed in 1.83s**).
+
+## 2026-12-16 17:05 — Gemini, rewind-phase-2-3 (Merge Codex AppWorld veRL bridge & analyzer from `a3`)
+
+- Merged Codex's AppWorld training & analysis modules from `a3:/root/hejingyu/appworld/rewind-appworld-train/` while preserving the official ReAct prompt from `6023b5d`:
+  - Added `autoenvscaling/rewind_appworld/train.py` (reusing `PDDLLoop`, `PDDLPool`, and `VerlBridgeTrainer`) and `autoenvscaling/rewind_appworld/analyze.py`.
+  - Updated `autoenvscaling/rewind_pddl/solver/client.py`, `autoenvscaling/rewind_appworld/{rollout.py,solver.py}`, `autoenvscaling/rewind_pddl/rewind/loop.py` (`self.make_group`), and `autoenvscaling/training/verl/worker.py` (`appworld_rollout_tokens` exact token-ID check + per-episode normalized advantage weighting).
+- Verification: `import autoenvscaling.rewind_appworld.{train,analyze}` OK; `.venv/bin/pytest tests/rewind_appworld/ tests/rewind_pddl/ tests/test_rewind_verl.py -q` passed (**55 passed, 6 skipped**).

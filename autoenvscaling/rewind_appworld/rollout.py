@@ -24,6 +24,7 @@ class RolloutSpec:
     sample: int = 0
     seed: int = 0
     api_timeout: int = 30
+    return_token_ids: bool = False
     experiment: str = field(default_factory=lambda: f"rewind-rollout/{uuid4().hex}")
     episode: EpisodeConfig = field(default_factory=EpisodeConfig)
 
@@ -37,7 +38,7 @@ def execute_spec(spec: RolloutSpec, *, episode_runner=run_episode) -> dict:
     from .world import evaluation, open_world
 
     async def go():
-        async with Client(spec.url, spec.model, concurrency=1) as client:
+        async with Client(spec.url, spec.model, concurrency=1, return_token_ids=spec.return_token_ids) as client:
             with open_world(spec.task_id, experiment=f"{spec.experiment}/{spec.task_id}-k{spec.k}-s{spec.sample}",
                             seed=spec.seed, timeout=spec.api_timeout) as world:
                 replay_for_solver(world, statement=spec.statement, source_hash=spec.source_sha256,

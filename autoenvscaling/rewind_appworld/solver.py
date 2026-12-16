@@ -126,6 +126,8 @@ class Turn:
     finish_reason: str
     kind: str  # ok | invalid_code | execution_error | truncated
     output_chars: int = 0
+    prompt_token_ids: list[int] | None = None
+    response_token_ids: list[int] | None = None
 
 
 @dataclass
@@ -158,7 +160,8 @@ async def run_episode(client, world, cfg: EpisodeConfig, *, evaluate) -> dict:
                                            seed=cfg.seed + index, thinking=cfg.thinking)
         code = extract_code(completion.text)
         record = Turn(completion.prompt_tokens, completion.completion_tokens, completion.reasoning_tokens,
-                      0.0, completion.finish_reason, "ok")
+                      0.0, completion.finish_reason, "ok", prompt_token_ids=completion.prompt_token_ids,
+                      response_token_ids=completion.response_token_ids)
         messages.append({"role": "assistant", "content": completion.text})
         reasoning.append(completion.reasoning)
         if code is None:
@@ -205,11 +208,17 @@ def training_rows(episode: dict, *, group_id: str, advantage: float) -> list[dic
         if message["role"] != "assistant":
             continue
         turn, replies = replies, replies + 1
-        if episode["turn_log"][turn]["finish_reason"] == "length":
+        trace = episode["turn_log"][turn]
+        prompt_ids, response_ids = trace.get("prompt_token_ids"), trace.get("response_token_ids")
+        sampled = prompt_ids is not None and response_ids is not None
+        if (sampled and not response_ids) or (not sampled and trace["finish_reason"] == "length"):
             continue
         reply = dict(message)
         if episode["reasoning"][turn]:
             reply["reasoning_content"] = episode["reasoning"][turn]
-        rows.append({"group_id": group_id, "advantage": advantage, "role": "solver", "solver_step": turn + 1,
-                     "messages": [*messages[:index], reply], "loss_last_turn_only": True})
+        row = {"group_id": group_id, "advantage": advantage, "role": "solver", "solver_step": turn + 1,
+               "messages": [*messages[:index], reply], "loss_last_turn_only": True}
+        if sampled:
+            row.update(prompt_token_ids=prompt_ids, response_token_ids=response_ids)
+        rows.append(row)
     return rows
