@@ -10,9 +10,11 @@ import asyncio
 import importlib.util
 import inspect
 import json
+import os
 import random
 import sys
 import threading
+import time
 import types
 from pathlib import Path
 
@@ -56,8 +58,20 @@ def _schema(server, name, function):
     }}
 
 
+def pin_timezone():
+    """Some tools compute with local time, and the EnvFactory rows were produced in UTC+8.
+
+    Without a fixed zone the same reference gives different states on different machines. Windows
+    cannot change the zone of a running process, so build and train on Linux.
+    """
+    if hasattr(time, "tzset"):
+        os.environ["TZ"] = "CST-8"
+        time.tzset()
+
+
 class ToolLibrary:
     def __init__(self, tools_dir):
+        pin_timezone()
         self.tools_dir = Path(tools_dir)
         self.extra_paths = {}  # servers added at run time: name -> module file
         self._loaded = {}

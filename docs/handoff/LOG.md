@@ -361,3 +361,10 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - Gotchas: the Windows PC rebooted three times during local rehearsals and a full pytest run; Kernel-Power records bugcheck 0x124 (hardware error), also seen on 12-03 and 12-15. Run heavy things on a server. State equality fails 15/113 pool tasks when only free-text/optional (`masked_arguments`) values are changed. Widest prompts are about 68k characters. Rollout files grew about 20 MB per step with a stand-in tokenizer.
 - The full `pytest` run did not finish on the PC (reboot). Whole-suite collection has 11 errors there (`harbor` not installed), the same with or without the new tests.
 - Next: user decision on the state-check strictness, then a Qwen3-8B pass-rate pilot on the pool.
+
+## 2026-12-16 — Claude, rewind-phase-2-3 (`rewind_toolcall` verifier false negatives, time zone, a3 checks)
+
+- Audit: 43 of 285 tasks required composed text (messages, notes, search phrases) word for word, which no model can guess. `verifier.py` now accepts other wording if it is non-empty, keeps the numbers/emails/links taken from the task and shares at least 20% of the reference's words, and compares state with the reference replayed in that wording. Extra read-only look-ups are replayed too. Lexical check only, not a judgement of meaning. Other arguments (quantity, speed, zip code, condition) stay strict.
+- `ToolLibrary` pins UTC+8; `pool_v1.jsonl` is now 287 rows (807 and 1103 reproduce under UTC+8), `pool_capacity = 287`.
+- Tests on a3: toolcall + appworld + pddl 102 passed, 6 skipped; on the real pool the reference passes and doing nothing fails at all 1462 starts; reworded passes 55/55, "ok"/unrelated text fails 55/55; four arms ran 12 steps each with a scripted Solver. No model used. No existing (non-toolcall) source file changed; `harbor` tests not run (not installable on a3).
+- Next: Qwen3-8B pass-rate pilot on the pool, and read some of its "failed" transcripts to check the verifier.

@@ -23,7 +23,10 @@ python -m autoenvscaling.rewind_toolcall.data build \
   --out data/toolcall/pool.jsonl --expect cmd/rewind_toolcall/pool_v1.jsonl
 ```
 
-`pool_v1.jsonl` lists the 285 tasks (row digests only). Importing a tool module runs its Python.
+`pool_v1.jsonl` lists the 287 tasks (row digests only). Importing a tool module runs its Python.
+
+**Build and train on Linux.** Some tools compute with local time and the rows were produced in
+UTC+8, so `ToolLibrary` fixes the process to that zone. Windows cannot, and keeps only 285 rows.
 
 A row is kept if it has at least 4 reference calls; replays without errors, identically twice, to
 the stored final state; has at least one call using an earlier result (string heuristic); needs no
@@ -37,6 +40,12 @@ earlier turns are part of the request (context, never trained) and the reference
 - Reward 1 needs both: every remaining reference call made successfully (any order, extra calls
   allowed, `masked_arguments` free) **and** final state equal to the reference's. Swap
   `verifier.py` to change it.
+- Free wording: a note, title, message or search phrase the task does not spell out need not match
+  word for word (55 of the 287 tasks have one). It must keep the numbers, emails and links taken
+  from the task and share at least a fifth of the reference's words; the expected state is then the
+  reference replayed with the Solver's wording. **This is a lexical check, not a judgement of
+  meaning**: a text that reuses the words but says something else passes. Extra read-only look-ups
+  are replayed too, so tools that record searches do not turn them into failures.
 
 ## Arms
 

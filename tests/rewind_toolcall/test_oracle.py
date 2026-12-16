@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 
@@ -16,6 +17,12 @@ def test_tool_schemas_hide_scenario_tools_and_describe_arguments():
     search = tools["Library-search_books"]["parameters"]
     assert search["required"] == ["title"] and search["properties"]["limit"]["default"] == 5
     assert "Find books" in tools["Library-search_books"]["description"]
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone of a process cannot be changed here")
+def test_tools_always_see_utc_plus_8():
+    library()
+    assert time.timezone == -8 * 3600 and time.localtime(0).tm_hour == 8
 
 
 def test_sessions_are_independent_and_restorable():
@@ -70,6 +77,65 @@ def test_masked_arguments_numbers_and_matching():
                           {"name": "a", "arguments": {"q": "x", "n": 9, "more": 1}}], reference)
     assert not calls_covered([{"name": "a", "arguments": {"q": "x", "n": 1}}], reference)
     assert not calls_covered([{"name": "a", "arguments": {"q": "y", "n": 5}}], reference[:1])
+
+
+def meeting_task(text="Meeting at 14:00 tomorrow, please be on time. Room 305."):
+    data = spec()
+    data["instruction"] = [{"role": "user", "content": "Reserve 'Volume 0 of the Harbor Atlas', then leave a "
+                                                       "note that the team meets tomorrow at 14:00 in room 305."}]
+    data["calls"][3]["arguments"] = {"text": text}
+    return build_task(library(), data)
+
+
+def play(task, calls):
+    session, _ = task.session_at(0)
+    made = [c for c in calls if session.call(c["name"], c["arguments"])[0]]
+    return task.score(0, made, session.state())
+
+
+def with_note(task, text):
+    return task.calls[:3] + [{"name": "Library-add_note", "arguments": {"text": text}}]
+
+
+def test_composed_wording_may_differ_but_keeps_its_facts():
+    task = meeting_task()
+    assert task.composed[3] == {"text": {"1400", "305"}} and not any(task.composed[:3])
+    assert play(task, with_note(task, "Reminder: meeting tomorrow 14:00, room 305."))["reward"] == 1
+    assert play(task, with_note(task, "Reminder: meeting tomorrow, room 305."))["reward"] == 0  # time lost
+    assert play(task, with_note(task, "14:00 305"))["reward"] == 0  # nothing but the numbers
+    assert play(task, with_note(task, ""))["reward"] == 0
+    assert play(task, task.calls[:3])["reward"] == 0  # the note was never written
+
+
+def test_chinese_wording_is_compared_by_character_pairs():
+    task = meeting_task("明天下午开会，请准时参加。")
+    assert play(task, with_note(task, "请记得参加明天下午的会议。"))["reward"] == 1
+    assert play(task, with_note(task, "今晚一起吃饭吧"))["reward"] == 0
+
+
+def test_wording_the_user_dictated_stays_exact():
+    task = build_task(library(), spec())  # "Shelf S-042" comes from a result, the title from the user
+    assert task.composed[0] == {}
+    data = spec()
+    data["instruction"][0]["content"] += " Write exactly: keep this dry"
+    data["calls"][3]["arguments"] = {"text": "keep this dry"}
+    task = build_task(library(), data)
+    assert task.composed[3] == {}
+    assert play(task, with_note(task, "please keep this dry"))["reward"] == 0
+
+
+def test_extra_lookups_pass_even_when_a_tool_records_them_but_extra_writes_fail(tmp_path):
+    source = (library().tools_dir / "Library.py").read_text(encoding="utf-8")
+    source = source.replace("    return {\"ids\": found[:limit]}",
+                            "    api.notes.append(\"searched \" + title)\n    return {\"ids\": found[:limit]}")
+    (tmp_path / "Library.py").write_text(source, encoding="utf-8")
+    task = build_task(ToolLibrary(tmp_path), spec())
+    search = {"name": "Library-search_books", "arguments": {"title": "Unrelated"}}
+    note = {"name": "Library-add_note", "arguments": {"text": "extra"}}
+    for position in (0, 2, 4):
+        calls = task.calls[:position] + [search] + task.calls[position:]
+        assert play(task, calls)["reward"] == 1
+    assert play(task, task.calls + [note])["reward"] == 0
 
 
 def test_a_repeated_call_is_not_offered_as_a_start():

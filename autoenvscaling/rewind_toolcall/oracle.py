@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 
 from .env import ONLINE_SERVERS, ToolError, ToolLibrary
-from .verifier import VERIFIERS
+from .verifier import VERIFIERS, composed_arguments
 
 # Every reference observation must fit, so that a start at step k never hides what the steps produced.
 OBSERVATION_CHARS = 16000
@@ -27,6 +27,7 @@ class ToolCallTask:
     expected: dict = field(default_factory=dict)
     results: list[str] = field(default_factory=list)
     startable_k: list[int] = field(default_factory=list)
+    composed: list[dict] = field(default_factory=list)  # per call: free-wording arguments (verifier)
 
     @property
     def n_steps(self) -> int:
@@ -113,6 +114,7 @@ def build_task(library: ToolLibrary, spec: dict, *, observation_chars: int = OBS
         spec["task_id"], servers, instruction, spec["initial"], calls, library,
         verifier=spec.get("verifier", "calls_and_state"), depth=spec.get("depth", 0),
         parent_bottleneck_id=spec.get("parent_bottleneck_id"), expected=states[-1], results=results,
+        composed=composed_arguments(instruction, calls, results),
     )
     signature = [(c["name"], repr(sorted(c["arguments"].items()))) for c in calls]
     for k in range(len(calls)):
