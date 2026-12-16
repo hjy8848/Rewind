@@ -27,8 +27,13 @@ _BLOCK = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.DOTALL | re.IGNOREC
 
 
 def extract_code(text: str) -> str | None:
-    """Return the last non-empty fenced code block, or None when the reply has no usable code."""
-    blocks = [block.strip("\n") for block in _BLOCK.findall(text or "")]
+    """Return the last non-empty fenced code block after any thinking, or None when there is no usable code."""
+    text = text or ""
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[1]
+    elif "<think>" in text:
+        return None
+    blocks = [block.strip("\n") for block in _BLOCK.findall(text)]
     blocks = [block for block in blocks if block.strip()]
     return blocks[-1] if blocks else None
 
@@ -78,6 +83,7 @@ async def run_episode(client, world, cfg: EpisodeConfig, *, evaluate) -> dict:
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": render_task(world)}]
     turns: list[Turn] = []
+    reasoning: list[str] = []
     started = monotonic()
     for index in range(cfg.max_turns):
         began = monotonic()
@@ -87,6 +93,7 @@ async def run_episode(client, world, cfg: EpisodeConfig, *, evaluate) -> dict:
         record = Turn(completion.prompt_tokens, completion.completion_tokens, completion.reasoning_tokens,
                       0.0, completion.finish_reason, "ok")
         messages.append({"role": "assistant", "content": completion.text})
+        reasoning.append(completion.reasoning)
         if code is None:
             record.kind = "truncated" if completion.finish_reason == "length" else "invalid_code"
             observation = ("Reply with one Python code block in ```python ... ``` fences."
@@ -111,4 +118,28 @@ async def run_episode(client, world, cfg: EpisodeConfig, *, evaluate) -> dict:
             "prompt_tokens": sum(t.prompt_tokens for t in turns),
             "completion_tokens": sum(t.completion_tokens for t in turns),
             "reasoning_tokens": sum(t.reasoning_tokens for t in turns),
-            "wall_s": round(monotonic() - started, 3), "turn_log": [asdict(t) for t in turns]}
+            "wall_s": round(monotonic() - started, 3), "turn_log": [asdict(t) for t in turns],
+            "messages": messages, "reasoning": reasoning}
+
+
+def training_rows(episode: dict, *, group_id: str, advantage: float) -> list[dict]:
+    """One veRL row per generated reply, with loss on that reply only.
+
+    Observations and earlier replies are context. The Oracle prefix is executed, never shown, so it
+    cannot enter a row. Truncated replies are left out: rendering them would add tokens the model
+    never produced (a closing think tag and end of turn).
+    """
+    rows, replies = [], 0
+    messages = episode["messages"]
+    for index, message in enumerate(messages):
+        if message["role"] != "assistant":
+            continue
+        turn, replies = replies, replies + 1
+        if episode["turn_log"][turn]["finish_reason"] == "length":
+            continue
+        reply = dict(message)
+        if episode["reasoning"][turn]:
+            reply["reasoning_content"] = episode["reasoning"][turn]
+        rows.append({"group_id": group_id, "advantage": advantage, "role": "solver", "solver_step": turn + 1,
+                     "messages": [*messages[:index], reply], "loss_last_turn_only": True})
+    return rows

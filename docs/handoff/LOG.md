@@ -324,3 +324,10 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 
 - Built the AppWorld SDK environment on a3 and reran the Easy scan: 36/36 replayed, 21 tasks with later starts, 0 errors, matching Codex's Mac result. Details in ENVIRONMENT.md. No model rollout run; no NPU host touched.
 - Next: pilot with Qwen3-8B needs an inference endpoint reachable from a3 (not yet chosen).
+
+## 2026-12-16 — Claude, rewind-phase-2-3 (thinking-ON loss mask for AppWorld)
+
+- The veRL worker rendered one whole conversation and put loss on every assistant turn. Qwen3 templates drop reasoning from earlier turns, so with thinking ON those tokens differ from what the model generated. **Upstream file changed**: `training/verl/worker.py::encode_row` takes an opt-in row key `loss_last_turn_only`; rows without it behave as before.
+- `rewind_appworld.solver.training_rows` emits one row per reply (history as context, loss on the reply, `reasoning_content` restored) and skips `finish_reason=length` replies. `extract_code` ignores code inside `<think>`.
+- Tests: `tests/rewind_appworld` 12 passed; the old mask assertions checked by a script (`tests/test_rewind_verl.py` needs `harbor`, not installed on the PC). Not yet checked against the real Qwen3-8B tokenizer: do that on the NPU host before the first update.
+- NPU host: SSH to `vir-0001` timed out at banner exchange after a partial upload (the jump hosts answer). AppWorld SDK is not yet installed there (`~/appworld/stage/` holds source and LFS bundles; `data.bundle` is truncated).

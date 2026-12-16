@@ -5,8 +5,9 @@ from types import SimpleNamespace
 
 from autoenvscaling.rewind_appworld.pilot import select_specs, summarize
 from autoenvscaling.rewind_appworld.rollout import RolloutSpec, run_many, run_one
-from autoenvscaling.rewind_appworld.solver import EpisodeConfig, clip, extract_code, run_episode
+from autoenvscaling.rewind_appworld.solver import EpisodeConfig, clip, extract_code, run_episode, training_rows
 from autoenvscaling.rewind_pddl.solver.client import Completion
+from autoenvscaling.training.verl.worker import encode_row
 
 
 class FakeWorld:
@@ -78,6 +79,45 @@ def test_episode_truncated_reply_and_turn_cap():
     # the model sees an observation turn between its replies and thinking was requested
     assert client.seen[1][0][-1]["role"] == "user"
     assert client.seen[0][1]["thinking"] is True
+
+
+class ThinkingChatML:
+    """Mimics Qwen3: only the newest assistant turn keeps its reasoning when rendered."""
+    pad_token_id = 0
+
+    def apply_chat_template(self, messages, *, tools, tokenize):
+        last_user = max(i for i, m in enumerate(messages) if m["role"] == "user")
+        out = ""
+        for i, m in enumerate(messages):
+            think = f"<think>{m['reasoning_content']}</think>" if i > last_user and m.get("reasoning_content") else ""
+            out += f"<|im_start|>{m['role']}\n{think}{m['content']}<|im_end|>\n"
+        return out
+
+    def __call__(self, text, **kwargs):
+        return {"input_ids": list(map(ord, text)), "offset_mapping": [(i, i + 1) for i in range(len(text))]}
+
+
+def test_turn_rows_put_loss_only_on_the_generated_reply():
+    world = FakeWorld(["OBS-ONE", "OBS-TWO"], finish_on=2)
+    client = FakeClient([("```python\nfirst\n```", "stop"), ("```python\nsecond\n```", "stop")])
+    result = asyncio.run(run_episode(client, world, EpisodeConfig(max_turns=3), evaluate=evaluate))
+    result["reasoning"] = ["THINK-ONE", "THINK-TWO"]
+    rows = training_rows(result, group_id="g", advantage=0.5)
+    assert [r["solver_step"] for r in rows] == [1, 2]
+    trained = []
+    for row in rows:
+        _, response, mask = encode_row(ThinkingChatML(), row, max_tokens=100_000)
+        trained.append("".join(chr(t) for t, keep in zip(response, mask, strict=True) if keep))
+    assert trained == ["<think>THINK-ONE</think>```python\nfirst\n```<|im_end|>",
+                       "<think>THINK-TWO</think>```python\nsecond\n```<|im_end|>"]
+    result["turn_log"][0]["finish_reason"] = "length"
+    assert [r["solver_step"] for r in training_rows(result, group_id="g", advantage=0.5)] == [2]
+
+
+def test_extract_code_ignores_thinking():
+    assert extract_code("<think>```python\ndraft\n```</think>no code") is None
+    assert extract_code("<think>```python\ndraft\n```</think>\n```python\nfinal\n```") == "final"
+    assert extract_code("<think>```python\ncut off\n```") is None
 
 
 def _sleeper(spec, conn):

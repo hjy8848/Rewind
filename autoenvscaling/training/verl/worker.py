@@ -40,6 +40,10 @@ def encode_row(tokenizer, row, max_tokens, *, disable_thinking: bool = False):
         cursor = end
     if not spans or len(spans) != sum(message["role"] == "assistant" for message in messages):
         raise ValueError("Rewind's veRL worker requires a Qwen ChatML template with one block per assistant turn")
+    if row.get("loss_last_turn_only"):
+        # One sample per turn: earlier turns are context as the model saw them (Qwen templates
+        # drop their reasoning), and only the newest reply is a generated response.
+        spans = spans[-1:]
     encoded = tokenizer(rendered, add_special_tokens=False, return_offsets_mapping=True)
     ids = encoded["input_ids"]
     if len(ids) > max_tokens:
