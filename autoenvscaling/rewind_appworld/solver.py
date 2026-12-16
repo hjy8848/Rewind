@@ -1,8 +1,8 @@
 """Solver protocol for AppWorld: the model writes Python, the official executor runs it, the official verifier scores."""
 
 import re
+import time
 from dataclasses import asdict, dataclass
-from time import monotonic
 
 SYSTEM_PROMPT = """\
 You are an AI assistant that completes tasks for a user by writing Python code against their apps.
@@ -77,16 +77,21 @@ class EpisodeConfig:
     seed: int = 0
 
 
+def _wall_clock() -> float:
+    # AppWorld freezes time.monotonic while a World is open.
+    if hasattr(time, "clock_gettime"):
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
+    return time.monotonic()
+
+
 async def run_episode(client, world, cfg: EpisodeConfig, *, evaluate) -> dict:
     """One rollout. Counts invalid replies and execution errors; inference failures propagate to the caller."""
-    import asyncio
-
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": render_task(world)}]
     turns: list[Turn] = []
     reasoning: list[str] = []
-    started = monotonic()
+    started = _wall_clock()
     for index in range(cfg.max_turns):
-        began = monotonic()
+        began = _wall_clock()
         completion = await client.complete(messages, max_tokens=cfg.max_tokens, temperature=cfg.temperature,
                                            seed=cfg.seed + index, thinking=cfg.thinking)
         code = extract_code(completion.text)
@@ -100,11 +105,12 @@ async def run_episode(client, world, cfg: EpisodeConfig, *, evaluate) -> dict:
                            if record.kind == "invalid_code" else
                            "Your reply was cut off before the code finished. Write shorter code.")
         else:
-            observation = await asyncio.to_thread(world.execute, code)
+            # AppWorld's per-execution SIGALRM needs the rollout process's main thread.
+            observation = world.execute(code)
             if observation.startswith("Execution failed."):
                 record.kind = "execution_error"
         record.output_chars = len(observation)
-        record.seconds = round(monotonic() - began, 3)
+        record.seconds = round(_wall_clock() - began, 3)
         turns.append(record)
         if world.task_completed():
             break
@@ -118,7 +124,7 @@ async def run_episode(client, world, cfg: EpisodeConfig, *, evaluate) -> dict:
             "prompt_tokens": sum(t.prompt_tokens for t in turns),
             "completion_tokens": sum(t.completion_tokens for t in turns),
             "reasoning_tokens": sum(t.reasoning_tokens for t in turns),
-            "wall_s": round(monotonic() - started, 3), "turn_log": [asdict(t) for t in turns],
+            "wall_s": round(_wall_clock() - started, 3), "turn_log": [asdict(t) for t in turns],
             "messages": messages, "reasoning": reasoning}
 
 

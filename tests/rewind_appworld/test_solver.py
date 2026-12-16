@@ -1,6 +1,7 @@
 import asyncio
 import os
 import time
+from threading import current_thread, main_thread
 from types import SimpleNamespace
 
 from autoenvscaling.rewind_appworld.pilot import select_specs, summarize
@@ -19,6 +20,7 @@ class FakeWorld:
         self.finish_on = finish_on
 
     def execute(self, code):
+        assert current_thread() is main_thread()
         self.run.append(code)
         return self.outputs.pop(0)
 
