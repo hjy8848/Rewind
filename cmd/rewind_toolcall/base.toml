@@ -1,0 +1,38 @@
+# Shared by all four arms; `--arm` sets the curriculum mode, synthesis and bottleneck switch.
+# Values are starting points that no real-model run has tuned yet.
+seed = 0
+pool_capacity = 285          # the whole initial pool is active; retirements open synthesis slots
+total_steps = 200
+envs_per_batch = 8
+group_size = 8
+max_envs_tried = 24
+generation_interval = 16
+review_interval = 16
+stale_groups = 6
+parallel_collect = true
+adaptive_wave = true
+
+[episode]
+budget_factor = 2.0          # replies allowed per remaining reference call
+min_turns = 4
+max_turns = 20
+max_calls_per_turn = 8
+max_tokens_per_turn = 4096
+temperature = 1.0
+thinking = true
+
+[proposer]
+model = ""                   # required for b1, b2 and ours; key in AES_PROPOSER_API_KEY
+max_revisions = 2
+min_calls = 4
+max_calls = 12
+min_dependent = 1
+allow_new_tools = false      # true lets the Proposer's Python run on this machine
+max_tokens = 16000
+
+[staircase]
+
+[bottleneck]
+
+[budget]
+gpu_hours_total = 48         # set from the measured pilot before a real run

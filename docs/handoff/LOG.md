@@ -352,3 +352,12 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Added `autoenvscaling/rewind_appworld/train.py` (reusing `PDDLLoop`, `PDDLPool`, and `VerlBridgeTrainer`) and `autoenvscaling/rewind_appworld/analyze.py`.
   - Updated `autoenvscaling/rewind_pddl/solver/client.py`, `autoenvscaling/rewind_appworld/{rollout.py,solver.py}`, `autoenvscaling/rewind_pddl/rewind/loop.py` (`self.make_group`), and `autoenvscaling/training/verl/worker.py` (`appworld_rollout_tokens` exact token-ID check + per-episode normalized advantage weighting).
 - Verification: `import autoenvscaling.rewind_appworld.{train,analyze}` OK; `.venv/bin/pytest tests/rewind_appworld/ tests/rewind_pddl/ tests/test_rewind_verl.py -q` passed (**55 passed, 6 skipped**).
+
+## 2026-12-16 — Claude, rewind-phase-2-3 (new `rewind_toolcall` domain: EnvFactory pool, BFCL target)
+
+- Added `autoenvscaling/rewind_toolcall/`, `cmd/rewind_toolcall/` (README, `base.toml`, `pool_v1.jsonl` with 285 task digests) and `tests/rewind_toolcall/`. No existing file was changed. It subclasses `PDDLLoop`/`PDDLPool`/`Rollouts` and reuses calibration, staircase, bottleneck, the veRL bridge and the worker's sampled-token path (metadata key `appworld_rollout_tokens`).
+- Tool modules are not vendored: RolandXMR/verl `99f4e37` (`EnvFactory/tools`, Apache-2.0); rows from HF `LARK-Lab/EnvFactory-RL`.
+- CPU only: 50 tests passed. Short runs of all four arms on the real pool with a scripted Solver passed. No model, veRL worker, Proposer API or BFCL install has been used. `tests/rewind_pddl` shows 6 failures on the Windows PC (no Fast Downward, Windows file locking).
+- Gotchas: the Windows PC rebooted three times during local rehearsals and a full pytest run; Kernel-Power records bugcheck 0x124 (hardware error), also seen on 12-03 and 12-15. Run heavy things on a server. State equality fails 15/113 pool tasks when only free-text/optional (`masked_arguments`) values are changed. Widest prompts are about 68k characters. Rollout files grew about 20 MB per step with a stand-in tokenizer.
+- The full `pytest` run did not finish on the PC (reboot). Whole-suite collection has 11 errors there (`harbor` not installed), the same with or without the new tests.
+- Next: user decision on the state-check strictness, then a Qwen3-8B pass-rate pilot on the pool.
