@@ -74,11 +74,15 @@ class ToolCallPool(PDDLPool):
                 digest, spec = spec["initial_table"], self.table.get(task_id)
                 if spec is None or spec_digest(spec) != digest:
                     raise ValueError(f"The initial task table changed for {task_id}")
-            self._tasks[task_id] = build_task(self.data, spec)
-        self.entries = {row["task_id"]: Entry(**row) for row in snapshot["entries"]}
-        self.staircase = {tid: StaircaseState.model_validate(row) for tid, row in snapshot["staircase"].items()}
+            try:
+                self._tasks[task_id] = build_task(self.data, spec)
+            except InvalidTask as exc:
+                print(f"[restore] skipping {task_id}: {exc}", flush=True)
+        self.entries = {row["task_id"]: Entry(**row) for row in snapshot["entries"] if row["task_id"] in self._tasks}
+        self.staircase = {tid: StaircaseState.model_validate(row)
+                          for tid, row in snapshot["staircase"].items() if tid in self._tasks}
         self.cached = {tid: (version, [ToolTrajectory(**t) for t in trials])
-                       for tid, (version, trials) in snapshot["cached"].items()}
+                       for tid, (version, trials) in snapshot["cached"].items() if tid in self._tasks}
 
 
 async def task_from_spec(library, spec, ledger=None):
