@@ -265,14 +265,19 @@ class Generator:
                 work.append((assignment, 0, parent, prompt, None))
 
         async def run():
-            results = []
-            async with self.client_factory() as client:
-                for item in work:
+            sem = asyncio.Semaphore(int(self.config.get("concurrency", 16)))
+
+            async def guarded(item):
+                async with sem:
                     try:
-                        results.append(await self._one(loop, client, step, *item))
+                        return await self._one(loop, client, step, *item)
                     except Exception as exc:  # keep the other assignments; this one is retried later
                         print(f"[propose] {item[0].assignment_id}: {type(exc).__name__}: {exc}", flush=True)
-            return results
+                        return None
+
+            async with self.client_factory() as client:
+                gathered = await asyncio.gather(*(guarded(item) for item in work))
+            return [res for res in gathered if res is not None]
 
         return asyncio.create_task(run())
 
