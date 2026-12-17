@@ -122,7 +122,8 @@ def launch(args):
         actor.ulysses_sequence_parallel_size = 1
         actor.ppo_mini_batch_size = args.devices
         actor.ppo_epochs = 1
-        actor.use_kl_loss = False
+        if "actor_rollout_ref.actor.use_kl_loss" not in override_keys:
+            actor.use_kl_loss = False
         actor.entropy_coeff = 0.0
         actor.optim.lr = args.lr
         actor.optim.weight_decay = 0.1

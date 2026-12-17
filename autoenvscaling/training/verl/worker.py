@@ -171,6 +171,10 @@ def _update_loop(trainer, control_dir, router_url, model, max_tokens, ranks, tok
         log_prob_started = monotonic()
         old_log_prob, _ = trainer._compute_old_log_prob(batch)
         batch = batch.union(old_log_prob)
+        use_kl_loss = bool(getattr(getattr(getattr(getattr(trainer, "config", None), "actor_rollout_ref", None), "actor", None), "use_kl_loss", False))
+        if use_kl_loss:
+            ref_log_prob = trainer._compute_ref_log_prob(batch)
+            batch = batch.union(ref_log_prob)
         trainer.config.actor_rollout_ref.actor.ppo_mini_batch_size = len(fields["prompts"])
         actor_started = monotonic()
         result = trainer._update_actor(batch)

@@ -183,3 +183,37 @@ def test_verl_launch_records_failure_for_controller_after_restart(tmp_path, monk
         verl_main.main(["--bridge-dir", str(tmp_path), "--out", str(tmp_path),
                         "--model", "qwen", "--steps", "1", "--devices", "8"])
     assert read_jsonl(tmp_path / WORKER_ERROR) == [{"error": "RuntimeError: worker initialization failed"}]
+
+
+def test_worker_computes_ref_log_prob_when_kl_loss_enabled(tmp_path, monkeypatch):
+    calls = []
+
+    class Batch:
+        @classmethod
+        def from_dict(cls, **kwargs):
+            batch = cls()
+            batch.meta_info = kwargs["meta_info"]
+            return batch
+
+        def union(self, other):
+            calls.append(f"union:{other}")
+            return self
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(tensor=lambda x, **kw: x, float32=0, long=0))
+    monkeypatch.setitem(sys.modules, "verl", SimpleNamespace(DataProto=Batch))
+    monkeypatch.setitem(sys.modules, "verl.utils.metric", SimpleNamespace(reduce_metrics=lambda metrics: metrics))
+    write_jsonl_atomic(batch_path(tmp_path, 0), [sample()])
+
+    trainer = SimpleNamespace(
+        tokenizer=ChatMLTokenizer(), total_training_steps=1,
+        _load_checkpoint=lambda: None,
+        _compute_old_log_prob=lambda batch: ("old_lp", 0),
+        _compute_ref_log_prob=lambda batch: (calls.append("ref_lp") or "ref_lp"),
+        _update_actor=lambda batch: (calls.append("update") or SimpleNamespace(meta_info={"metrics": {"actor/grad_norm": 1.0}})),
+        _save_checkpoint=lambda: None,
+        llm_server_manager=SimpleNamespace(get_replicas=lambda: [SimpleNamespace(server_address="127.0.0.1:8080")]),
+        checkpoint_manager=SimpleNamespace(update_weights=lambda step: None, sleep_replicas=lambda: None),
+        config=SimpleNamespace(actor_rollout_ref=SimpleNamespace(actor=SimpleNamespace(use_kl_loss=True))),
+    )
+    run_updates(trainer, tmp_path, model="qwen", max_tokens=1024, ranks=1)
+    assert calls == ["union:old_lp", "ref_lp", "union:ref_lp", "update"]
