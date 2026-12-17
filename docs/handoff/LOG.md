@@ -375,3 +375,25 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - Tests on a3: toolcall + appworld + pddl 104 passed, 6 skipped; reference passes and no-op fails at all 1160 starts; a repeated look-up passes 222/222; four arms ran 12 steps each with a scripted Solver. No model used.
 - Gotcha: 14 of the 232 still have an exact-match argument a model may reasonably write differently (Airtable filter formulas, "Sacramento, CA", optional/default arguments). Not excluded; check them in real transcripts.
 - Next: Qwen3-8B inference-only pass-rate pilot on the 232 tasks (needs a GPU/NPU and the user's go-ahead; a small script around `run_episode` against an OpenAI-compatible endpoint is still to be written).
+
+---
+
+## 2026-12-17 11:35 — Gemini, rewind-phase-2-3 (CANN 8.5.0 ACLGraph env, Qwen3-4B toolcall pilot, 120-step pure-REWIND RL & BFCL v4 Multi-Turn eval)
+
+- **New CANN 8.5.0 + ACLGraph env on `npu30971`** (`/data/zju-48/hejingyu/envs/verl-cann85-py312`):
+  - Rebuilt `vllm-ascend` against `/usr/local/Ascend/cann-8.5.0` (495 AscendC ops + `vllm_ascend_C.so`, original `verl-v091-cann91-py312` untouched). Confirmed `enforce_eager=False` (`CUDAGraphMode.FULL_AND_PIECEWISE`, 35 decode ACLGraphs in 24s / 0.47 GiB).
+  - Single-NPU Qwen3-8B (BF16, Thinking ON, 512 tok) benchmark: `conc=1`: `64.4 tok/s`, `conc=8`: **`471.4 tok/s` per card (`59.0 tok/s` per req, 3.7× over `--enforce-eager` `~127 tok/s`)**, `conc=16`: `692.8 tok/s`.
+- **Qwen3-4B (Thinking ON) `rewind_toolcall` 256-rollout Pilot (`npu30971:/data/zju-48/hejingyu/runs/toolcall-pilot-qwen3-4b/`)**:
+  - 32 tasks × `{k=0, k=mid}` × 4 rollouts on 8× 910B3 DP=8 (`max_tokens_per_turn=4096`): completed in **190.1s** (`442,082` tokens, `2,325 tok/s` end-to-end, `0` truncations, `return_token_ids=True` `256/256` OK).
+  - Pass rate: `k=0` **9/128 (7.0%)** → `k=mid` **40/128 (31.3%, 4.4×)**; variance groups `2/32 → 8/32 (4.0×)`; of 29 B1-rejected hard tasks (`<25%` at `k=0`), **11/29 (37.9%)** succeeded at `k=mid` alone.
+  - Failed-transcript audit (207 fails): 148 (71.5%) missing required follow-up tool calls, 31 (15.0%) 0 calls made, 28 (13.5%) wrong args/failed call — verifier signal is clean.
+- **120-step Qwen3-4B (Thinking ON) RL run on 232-task pool (`npu30971:/data/zju-48/hejingyu/runs/toolcall-ours-qwen3-4b/`)**:
+  - Exact 232-task `pool_final.jsonl` matching `cmd/rewind_toolcall/pool_v1.jsonl`, 0 overlaps with BFCL v4 `--holdout`, exact token-ID alignment verified (0 mismatches), FSDP2 update ~21–150s/step (~3.5–3.9 min/step total).
+  - Note: Proposer (`dashscope/deepseek-v4.1-flash` on `10.130.138.46:8010/v1`) returned `403`/`429` (`dashscope` unavailable), so **0 generated tasks were admitted** — making this a clean **120-step pure-REWIND (no SFT, no synthesis)** run on the 232-task pool.
+  - Pool training curve (15,837 rollouts by Step 112): overall success **9.7% → 56.4%**, full-task **`k=0` success 6.8% → 48–54% (~7×)**; online calibration showed `would_b1_admit=23` vs `searching_k=196` (`unrecoverable=97`, ~99 rescued by REWIND). Stopped cleanly at `global_step_120` and merged HF weights to `npu30971:/data/zju-48/hejingyu/runs/bfcl-step120-qwen3-4b/hf_model`.
+- **Official BFCL v4 Multi-Turn Eval (800 cases, `bfcl-eval 2026.3.23`, `autoenvscaling.rewind_toolcall.evaluate`)**:
+  - **Step-0 Qwen3-4B baseline** (`bfcl-baseline-qwen3-4b/bfcl_summary.json`): Overall **31.13%** (`249/800`) — `base` `36.0%` (72/200), `long_context` `23.0%` (46/200), `miss_func` `34.5%` (69/200), `miss_param` `31.0%` (62/200).
+  - **Step-120 pure-REWIND Qwen3-4B** (`bfcl-step120-qwen3-4b/bfcl_summary.json`): Overall **32.25%** (`258/800`, **+1.13 pp**) — `base` **`48.5%` (97/200, +12.5 pp)**, `long_context` **`26.5%` (53/200, +3.5 pp)**, `miss_func` `29.0%` (58/200, `-5.5 pp`), `miss_param` `25.0%` (50/200, `-6.0 pp`).
+  - **Diagnosis**: Pure execution tasks (232/232 require calling all tools, 0 clarification/refusal tasks) + `use_kl_loss=False` over 120 steps strongly boosted multi-turn execution (`base +12.5 pp`, `long_context +3.5 pp`) while making the model over-eager to call tools on `miss_func`/`miss_param` where abstaining/asking is required.
+  - All 8/8 NPUs on `npu30971` verified free.
+- **Next**: Test earlier checkpoints (`global_step_60`/`80`) or add KL penalty / switch Proposer off `dashscope` to enable dynamic synthesis, and run matched `--arm static` baseline for fair comparison.
