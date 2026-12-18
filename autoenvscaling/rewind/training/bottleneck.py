@@ -22,6 +22,9 @@ class BottleneckConfig:
     enabled: bool = False
     min_probe_groups: int = 2
     max_full_successes: int = 1
+    max_probe_success_rate: float | None = None  # when set, use recent-window rate instead of cumulative count
+    min_capability_gap: float = 0.0  # minimum (k_star_rate - recent_probe_rate)
+    prioritize_candidates: bool = False  # allocate priority slots to confirm probe_observed candidates
     exercises_per_bottleneck: int = 3
     max_new_per_round: int = 8
     extra_capacity: int = 16
@@ -144,6 +147,27 @@ class BottleneckManager:
                     queue.append(bid)
             if len(selected) == limit:
                 break
+        if self.cfg.prioritize_candidates and len(selected) < limit:
+            cand_tasks = []
+            for tid, k_b in sorted(self.probe_rollouts):
+                if tid not in available:
+                    continue
+                state = self.pool.staircase.get(tid)
+                if (state is None or state.bottleneck_id is not None
+                        or k_b != StaircaseTaskPool.prev_startable(state, state.k_star)):
+                    continue
+                if f"bn-{tid}-{k_b}" in self.records:
+                    continue
+                cand_tasks.append(tid)
+            # Round-robin across unconfirmed candidates so they get confirmed within a few steps.
+            order = sorted(dict.fromkeys(cand_tasks))
+            start = bisect_right(order, self.last_prioritized.get("candidate", ""))
+            for tid in order[start:] + order[:start]:
+                if len(selected) >= limit:
+                    break
+                selected.append(tid)
+                available.remove(tid)
+                self.last_prioritized["candidate"] = tid
         return selected
 
     def observe_probe(self, state: StaircaseState, k: int, attempts: list[SolverTrajectory]) -> None:
@@ -158,22 +182,33 @@ class BottleneckManager:
         if bottleneck_id in self.records:
             return
         stat = state.probe_stats[k]
-        if stat.full_successes > self.cfg.max_full_successes:
-            return
         rollouts = [rollout_record(attempt) for attempt in attempts if attempt.reward is not None]
+        # Recent-window check when max_probe_success_rate is configured; otherwise legacy cumulative cap.
+        key = (state.task_id, k)
+        recent_groups = list(self.probe_rollouts.get(key, ())) + [rollouts]
+        recent_groups = recent_groups[-self.cfg.min_probe_groups:]
+        recent_rollouts = [r for grp in recent_groups for r in grp]
+        recent_successes = sum(1 for r in recent_rollouts if (r.get("reward") or 0.0) >= 1.0)
+        recent_rate = recent_successes / len(recent_rollouts) if recent_rollouts else 1.0
+        if self.cfg.max_probe_success_rate is not None:
+            if recent_rate > self.cfg.max_probe_success_rate:
+                return
+        elif stat.full_successes > self.cfg.max_full_successes:
+            return
         primary = next((
             group for group in reversed(state.history)
             if group["k_used"] == state.k_star and group["is_primary_k"] and group["mean"] >= 0.75
         ), None)
-        if (stat.groups < self.cfg.min_probe_groups or primary is None
-                or "full_success_rate" not in primary):
+        gap_ok = (primary is not None and "full_success_rate" in primary
+                  and (primary["full_success_rate"] - recent_rate) >= self.cfg.min_capability_gap)
+        if len(recent_groups) < self.cfg.min_probe_groups or not gap_ok:
             self._write("probe_observed", state=state, k=k, rollouts=rollouts)
             return
         record = BottleneckRecord(
             bottleneck_id=bottleneck_id, task_id=state.task_id, k_b=k, k_star=state.k_star,
             segment_steps=list(range(k + 1, state.k_star + 1)),
-            triggered_step=state.history[-1]["global_step"], probe_groups=stat.groups,
-            probe_rollouts=stat.rollouts, probe_full_successes=stat.full_successes,
+            triggered_step=state.history[-1]["global_step"], probe_groups=len(recent_groups),
+            probe_rollouts=len(recent_rollouts), probe_full_successes=recent_successes,
             k_star_full_success_rate=primary["full_success_rate"],
         )
         original_weight = state.sampling_weight
