@@ -56,6 +56,17 @@ class Rejected(ValueError):
     pass
 
 
+def _is_task_failure(trial: dict) -> bool:
+    """Keep genuine task failures for Proposer feedback; drop infra & stop-only failures."""
+    if trial.get("reward") != 0:
+        return False
+    if trial.get("termination_reason") == "infra_error" or trial.get("outcome") == "infra_error":
+        return False
+    if trial.get("task_success") is True:
+        return False
+    return True
+
+
 def _clip(value, limit=20000):
     text = json.dumps(value, ensure_ascii=False)
     return text if len(text) <= limit else text[:limit] + " ... [truncated]"
@@ -242,7 +253,7 @@ class Generator:
                 parent = loop.pool.task(loop.pool.entries[assignment.parent_task_id])
                 groups = loop.bottleneck.probe_rollouts[parent.task_id, assignment.extra["k_b"]]
                 attempts = [trial["turns"][-12:] for group in groups
-                            for trial in [t for t in group if t["reward"] == 0][:2]]
+                            for trial in [t for t in group if _is_task_failure(t)][:2]]
                 prompt = exercise_prompt(parent, assignment, attempts, self.config)
                 for sample in range(cfg.bottleneck.exercises_per_bottleneck):
                     if sample not in loop.bottleneck.completed_samples.get(record_id, set()):
@@ -261,7 +272,8 @@ class Generator:
             if assignment.parent_task_id in loop.pool.entries:
                 entry = loop.pool.entries[assignment.parent_task_id]
                 parent = loop.pool.task(entry)
-                prompt = ordinary_prompt(parent, assignment, cfg.mode, entry.recent_failures, self.config)
+                failures = [t for t in entry.recent_failures if _is_task_failure(t)]
+                prompt = ordinary_prompt(parent, assignment, cfg.mode, failures, self.config)
                 work.append((assignment, 0, parent, prompt, None))
 
         async def run():

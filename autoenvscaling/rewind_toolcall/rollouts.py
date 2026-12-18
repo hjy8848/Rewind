@@ -75,20 +75,25 @@ def sampled_replies(trial: ToolTrajectory):
     return zip(replies, trial.turns, strict=True)
 
 
+def _rl_reward(trial: ToolTrajectory) -> float:
+    return trial.train_reward if trial.train_reward is not None else trial.reward
+
+
 def make_group(task_id, k, step, trials) -> RLGroup | None:
     """One row per generated reply with the episode's advantage; loss on that reply only.
 
-    The request, the reference prefix, tool results and earlier replies are context.
+    Uses `train_reward` (continuous, with stop & efficiency shaping) when present, while
+    leaving `trial.reward` strictly binary for REWIND calibration/staircase/bottleneck.
     """
     scored = [trial for trial in trials if trial.reward is not None]
     if any(trial.task_id != task_id or trial.k != k for trial in scored):
         raise ValueError("One group must contain one task and one starting point")
-    rewards = [trial.reward for trial in scored]
+    rewards = [_rl_reward(trial) for trial in scored]
     if len(set(rewards)) < 2:
         return None
     baseline = fmean(rewards)
     samples = []
-    for trial in scored:
+    for trial, r in zip(scored, rewards, strict=True):
         for index, turn in sampled_replies(trial):
             prompt, response = turn["prompt_token_ids"], turn["response_token_ids"]
             if prompt is None or response is None:
@@ -97,7 +102,7 @@ def make_group(task_id, k, step, trials) -> RLGroup | None:
             if not response:
                 continue
             samples.append(RLSample(
-                trial.trajectory_id, trial.reward, trial.reward - baseline, trial.messages[:index + 1],
+                trial.trajectory_id, r, r - baseline, trial.messages[:index + 1],
                 metadata={TOKEN_KEY: {"prompt": prompt, "response": response}, "k": k},
             ))
     return RLGroup(f"{task_id}@k{k}@s{step}", "solver", rewards, samples) if samples else None

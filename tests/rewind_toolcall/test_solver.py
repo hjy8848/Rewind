@@ -105,3 +105,47 @@ async def test_no_group_without_variance_and_missing_ids_are_an_error():
     good.turns[0]["prompt_token_ids"] = None
     with pytest.raises(RuntimeError, match="token IDs"):
         make_group(task.task_id, 3, 1, [good, bad])
+
+
+def test_dual_reward_shaping_and_failure_filter():
+    from autoenvscaling.rewind_toolcall.proposer import _is_task_failure
+    from autoenvscaling.rewind_toolcall.solver import compute_train_reward
+
+    # Clean success
+    assert compute_train_reward(calls_ok=True, state_ok=True, n_made=2, extra_calls=0,
+                                failed_calls=0, format_errors=0, termination_reason="answered") == 1.0
+    # Penalties without double-counting
+    assert compute_train_reward(calls_ok=True, state_ok=True, n_made=4, extra_calls=2,
+                                failed_calls=1, format_errors=1, termination_reason="answered") == 0.8
+    # Read-only no-op guard (state_ok=True with 0 calls gets 0.0, not 0.5)
+    assert compute_train_reward(calls_ok=False, state_ok=True, n_made=0, extra_calls=0,
+                                failed_calls=0, format_errors=0, termination_reason="answered") == 0.0
+    # Partial credit when calls were made and state matches
+    assert compute_train_reward(calls_ok=False, state_ok=True, n_made=1, extra_calls=0,
+                                failed_calls=0, format_errors=0, termination_reason="answered") == 0.5
+    # Non-stopped episodes always get 0.0
+    assert compute_train_reward(calls_ok=True, state_ok=True, n_made=2, extra_calls=0,
+                                failed_calls=0, format_errors=0, termination_reason="budget_exhausted") == 0.0
+    assert compute_train_reward(calls_ok=True, state_ok=True, n_made=2, extra_calls=0,
+                                failed_calls=0, format_errors=0, termination_reason="truncated") == 0.0
+
+    # Proposer failure filter drops stop-only failures and infra errors
+    assert _is_task_failure({"reward": 0.0, "task_success": False, "termination_reason": "answered"}) is True
+    assert _is_task_failure({"reward": 0.0, "task_success": True, "termination_reason": "budget_exhausted"}) is False
+    assert _is_task_failure({"reward": 0.0, "task_success": False, "termination_reason": "infra_error"}) is False
+    assert _is_task_failure({"reward": 1.0, "task_success": True, "termination_reason": "answered"}) is False
+
+
+async def test_make_group_uses_train_reward_while_keeping_binary_curriculum_reward():
+    task = build_task(library(), spec())
+    clean = await run_episode(task, 3, Solver(lambda: [task]), EpisodeConfig(), seed=1)
+    noisy = await run_episode(task, 3, Solver(lambda: [task]), EpisodeConfig(), seed=2)
+    assert clean.reward == 1.0 and clean.train_reward == 1.0 and clean.episode_success is True
+    # Simulate a noisy-but-solved rollout: binary curriculum reward stays 1.0, train_reward is penalized.
+    noisy.train_reward = 0.85
+    group = make_group(task.task_id, 3, 1, [clean, noisy])
+    assert group is not None
+    assert group.rewards == [1.0, 0.85]
+    assert clean.reward == 1.0 and noisy.reward == 1.0
+    assert group.samples[0].advantage == pytest.approx(0.075)
+    assert group.samples[-1].advantage == pytest.approx(-0.075)

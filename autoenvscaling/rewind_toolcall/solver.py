@@ -92,6 +92,12 @@ class ToolTrajectory:
     outcome: str = "budget_exhausted"
     n_calls: int = 0
     failed_calls: int = 0
+    task_success: bool = False
+    episode_success: bool = False
+    train_reward: float | None = None
+    extra_calls: int = 0
+    format_errors: int = 0
+    termination_reason: str = ""
 
     def to_solver_trajectory(self) -> SolverTrajectory:
         turns = [Turn("user", self.messages[self.prompt_messages - 1]["content"])] if self.messages else []
@@ -104,6 +110,23 @@ class ToolTrajectory:
 
 def episode_turns(cfg: EpisodeConfig, remaining: int) -> int:
     return min(cfg.max_turns, max(cfg.min_turns, ceil(cfg.budget_factor * remaining)))
+
+
+def compute_train_reward(*, calls_ok: bool, state_ok: bool, n_made: int,
+                         extra_calls: int, failed_calls: int, format_errors: int,
+                         termination_reason: str) -> float:
+    """Continuous RL training reward in [0, 1], separate from binary episode_success.
+
+    Zero on non-stopped episodes (budget_exhausted / truncated) and guards read-only no-op
+    (state_ok with 0 successful calls) from earning free 0.5 credit.
+    """
+    if termination_reason != "answered":
+        return 0.0
+    r_trace = 1.0 if calls_ok else 0.0
+    r_state = 1.0 if (state_ok and n_made > 0) else 0.0
+    r_base = 0.5 * r_trace + 0.5 * r_state
+    penalty = 0.05 * extra_calls + 0.05 * failed_calls + 0.05 * format_errors
+    return round(max(0.0, r_base - penalty), 6)
 
 
 async def run_episode(task, k: int, client, cfg: EpisodeConfig, seed: int) -> ToolTrajectory:
@@ -119,9 +142,11 @@ async def run_episode(task, k: int, client, cfg: EpisodeConfig, seed: int) -> To
                                            temperature=cfg.temperature, seed=rng.randrange(2**31),
                                            thinking=cfg.thinking)
         except InferenceError:
-            result.reward, result.outcome = None, "infra_error"
+            result.reward, result.train_reward = None, None
+            result.outcome = result.termination_reason = "infra_error"
             return result
         calls, bad = parse_calls(answer.text)
+        result.format_errors += bad
         messages.append({"role": "assistant", "content": answer.text})
         result.turns.append({**asdict(answer), "text": None, "calls": calls, "unreadable_calls": bad})
         if not calls and not bad:
@@ -148,8 +173,21 @@ async def run_episode(task, k: int, client, cfg: EpisodeConfig, seed: int) -> To
     except Exception:  # third-party tool code: a call left the environment unable to save itself
         state = None
     verdict = task.score(k, made, state)
-    result.reward = verdict["reward"]
     result.calls_ok, result.state_ok = verdict["calls_ok"], verdict["state_ok"]
-    if result.reward == 1:
+    result.task_success = bool(result.calls_ok and result.state_ok)
+    result.extra_calls = max(0, len(made) - (task.n_steps - k))
+    result.termination_reason = result.outcome
+    result.episode_success = bool(result.task_success and result.termination_reason == "answered")
+    result.reward = 1.0 if result.episode_success else 0.0
+    result.train_reward = compute_train_reward(
+        calls_ok=result.calls_ok,
+        state_ok=result.state_ok,
+        n_made=len(made),
+        extra_calls=result.extra_calls,
+        failed_calls=result.failed_calls,
+        format_errors=result.format_errors,
+        termination_reason=result.termination_reason,
+    )
+    if result.episode_success:
         result.outcome = "success"
     return result
