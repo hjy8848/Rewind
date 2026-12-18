@@ -397,3 +397,31 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - **Diagnosis**: Pure execution tasks (232/232 require calling all tools, 0 clarification/refusal tasks) + `use_kl_loss=False` over 120 steps strongly boosted multi-turn execution (`base +12.5 pp`, `long_context +3.5 pp`) while making the model over-eager to call tools on `miss_func`/`miss_param` where abstaining/asking is required.
   - All 8/8 NPUs on `npu30971` verified free.
 - **Next**: Test earlier checkpoints (`global_step_60`/`80`) or add KL penalty / switch Proposer off `dashscope` to enable dynamic synthesis, and run matched `--arm static` baseline for fair comparison.
+
+---
+
+## 2026-12-18 18:24 — Gemini, rewind-phase-2-3 (Run 2 200-step KL + 1,523-pool + 16-conc Proposer complete; BFCL v4 Multi-Turn forensic comparison across S0 / R1-S120 / R2-S40 / R2-S160 / R2-S200)
+
+- **Completed Run 2 (`npu30971:/data/zju-48/hejingyu/runs/toolcall-ours-v2-kl-1523/`, 200/200 steps, `rc=0`)**:
+  - Config: `Qwen/Qwen3-4B` (Thinking ON), `--arm ours`, expanded 1,523-task pool (`pool_min2.jsonl`, 0 BFCL overlap, 0 free-wording), `use_kl_loss=True`, `kl_loss_coef=0.001`, `kl_loss_type=low_var_kl`, 16-concurrency `DeepSeek-V4.1-Flash` Proposer (`389412d`), `save_freq=20`, `max_actor_ckpt_to_keep=3` (full 45 GB ckpts remaining on disk: `global_step_20`, `40`, `160`, `180`, `200`).
+  - Training metrics (**34,117 rollouts**, **1,516 training groups**: `1,006 k=0`, `510 k>0`, `468 generated`):
+    - Cumulative success **47.82%** (`k=0` **49.42%**, `k>0` **44.83%**); final 500-rollout bucket (`34.0k`) reached **61.6%** (`k=0` **60.9%**, `k>0` **62.3%**); peak buckets `k=0` **66.3%**, `k>0` **66.7%**, `k>0` share up to **59.4%** (`avg_k` up to **1.44**).
+    - Proposer: **1,793 / 2,365 accepted (75.8%)**, 0 NPU idle time after Step-40 16-concurrency hot restart.
+    - Bottleneck end-to-end verified: `probe_observed=109`, `triggered=2`, `generation_started=2`, `prop_bn_ok=3`, `exercise_result=3`, `waiting_ended=1`.
+    - Calibration (2,156 tasks incl. generated): `too_easy=782`, `searching_k=716`, `in_band=448`, `unrecoverable=210`.
+- **Official BFCL v4 Multi-Turn Eval (800 cases, `bfcl-eval 2026.3.23`)**:
+  - **Step-0 baseline** (32K ctx): Overall **31.13% (249/800)** — `base 36.0%`, `long_ctx 23.0%`, `miss_func 34.5%`, `miss_param 31.0%` | `logic_err=380`, `force_terminated=19`, `inf_err=44`.
+  - **Run 1 Step-120** (32K ctx): Overall **32.25% (258/800, +1.13 pp)** — `base 48.5%`, `long_ctx 26.5%`, `miss_func 29.0%`, `miss_param 25.0%` | `logic_err=258`, `force_terminated=179`, `inf_err=57`.
+  - **Run 2 Step-40** (`bfcl-v2-step40-qwen3-4b`, **40960 native ctx**): Overall **36.75% (294/800, +5.63 pp, ALL 4 categories positive!)** — `base 47.0% (+11.0)`, `long_ctx 27.0% (+4.0)`, `miss_func 40.0% (+5.5)`, `miss_param 33.0% (+2.0)` | `logic_err=354`, `force_terminated=25`, `inf_err=28`.
+  - **Run 2 Step-160** (`bfcl-v2-step160-qwen3-4b`, 40960 ctx): Overall **25.88% (207/800)** — `base 41.5%`, `long_ctx 24.0%`, `miss_func 24.0%`, `miss_param 14.0%` | `logic_err=196`, `force_terminated=184`, `inf_err=158`.
+  - **Run 2 Step-200** (`bfcl-v2-step200-qwen3-4b`, 32K ctx): Overall **29.38% (235/800)** — `base 42.5%`, `long_ctx 21.0%`, `miss_func 26.5%`, `miss_param 27.5%` | `logic_err=205`, `force_terminated=217`, `inf_err=76`.
+- **Root-Cause Diagnosis (Code-Verified in `autoenvscaling/rewind_toolcall/{solver.py,verifier.py}`)**:
+  - Real tool-use logic errors (`instance_state_mismatch + execution_response_mismatch`) dropped monotonically by **46–48%** (`380 → 354 → 205 / 196`) from Step-0 to Step-160/200 across all 4 categories.
+  - However, `force_terminated` (20-step tool-calling loops) exploded **11×** (`19 → 25 → 184 → 217`, e.g. `93/200` on `miss_func` at Step-200), directly caused by 3 reward-hacking loopholes in `solver.py` + `verifier.py`:
+    1. `solver.py:116-155` scores `budget_exhausted` episodes (model never stops to answer the user) and still awards full `reward=1.0`.
+    2. `solver.py:132-136` ignores `failed_calls` (`ok=False` calls are neither appended to `made` nor penalized).
+    3. `verifier.py` allows unlimited extra/read-only calls with 0 penalty (unlike upstream EnvFactory's `tool_reward_fcn.py`, which applies `-0.05` per extra call and `-0.05` per format error).
+  - Also confirmed in training telemetry: `rows/step` more than doubled from `~140` (Steps 1–40) to `300–419` (Steps 160–200) and `tokens/step` climbed from `~0.8M` to `2.0–2.6M`.
+  - All 8/8 NPUs on `npu30971` verified free.
+- **Next (Run 3 proposal)**:
+  - Close the 3 reward-hacking loopholes in `solver.py` (require `outcome == "answered"` for positive reward; add extra-call / failed-call / unreadable-call penalty or strict cap), raise `kl_loss_coef` (`0.005`–`0.01`), set `max_actor_ckpt_to_keep=10` to retain all intermediate checkpoints (`20/40/60/80/100/120`), and always evaluate with `--max-model-len 40960`.
