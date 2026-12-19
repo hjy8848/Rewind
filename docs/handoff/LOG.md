@@ -425,3 +425,28 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - All 8/8 NPUs on `npu30971` verified free.
 - **Next (Run 3 proposal)**:
   - Close the 3 reward-hacking loopholes in `solver.py` (require `outcome == "answered"` for positive reward; add extra-call / failed-call / unreadable-call penalty or strict cap), raise `kl_loss_coef` (`0.005`–`0.01`), set `max_actor_ckpt_to_keep=10` to retain all intermediate checkpoints (`20/40/60/80/100/120`), and always evaluate with `--max-model-len 40960`.
+
+---
+
+## 2026-12-19 23:58 — Gemini, rewind-phase-2-3 (Run 3 Dual-Reward + Priority Bottleneck hits **44.13%** on official BFCL v4 Multi-Turn at Step 240, +13.00 pp over Step-0 with pure RL / 0 SFT; seamless resume 240 → 360 running)
+
+- **Run 3 (`npu30971:/data/zju-48/hejingyu/runs/toolcall-ours-v3-dualreward-1523/`)**:
+  - Codebase: commits `51aa8aa` (dual-reward decoupling: binary `episode_success` for REWIND curriculum/bottleneck vs shaped continuous `train_reward` with `-0.05` penalty per extra/failed/format-error call and `0.0` on `budget_exhausted`/`truncated`, plus Proposer stop-only failure filtering) + `e4ea3a9` (recent-window `max_probe_success_rate=0.25`, `min_capability_gap=0.50`, `prioritize_candidates=true`, `priority_slots_per_batch=2`).
+  - Config: pure RL (0 SFT) from `Qwen/Qwen3-4B` (Thinking ON), 1,523-task pool (`pool_min2.jsonl`), `kl_loss_coef=0.001 (low_var_kl)`, `lr=1e-6`, `save_freq=20`, all checkpoints `global_step_20..240` retained.
+  - **Training health through 240/240 steps** (native FSDP2 + `pool.jsonl` seamless resume at Step 120 → 240):
+    - **Zero looping bloat**: `rows/step` stayed flat at `~160–250` all the way to Step 240 (`Step 120 = 190`, `Step 200 = 191`, `Step 239 = 179`, `Step 240 = 220` vs Run 2's `300–419` collapse); overall `answered` rate `~95.8%` (`LAST500` around Step 200 reached `98.6%`, `fail = 0.12`).
+    - Full `8/8` valid groups on every step; 1,523 seed pool 100% calibrated.
+    - **Bottleneck end-to-end causality verified** (by Step 223: `72 probes → 22 triggered → 57 exercise_result / 49 exercise_update → 17 retest_result`, vs Run 2's `109 probes → 2 triggered`):
+      - `bn-envfactory/2152-1` (`k_b=1, k*=2`): `0/16 (0%)` before → **`5/8 (62.5%)` `unlocked`** after targeted exercises.
+      - `bn-envfactory/902-0` (`k_b=0, k*=1`): `0/16 (0%)` before → **`3/8 (37.5%)` `unlocked`** after targeted exercises.
+      - `bn-envfactory/2794-0` (`k_b=0, k*=1`): `0/16 (0%)` before → `2/16 (12.5%)` (broke zero, `unresolved`).
+- **Official BFCL v4 Multi-Turn Eval (800 cases, `bfcl-eval 2026.3.23`, `--max-model-len 40960`)**:
+  - **Step-0 baseline**: Overall **31.13% (249/800)** — `base 36.0%`, `long_ctx 23.0%`, `miss_func 34.5%`, `miss_param 31.0%` | `force_terminated=19`, `inf_err=44`.
+  - **Run 3 Step-120** (`bfcl-v3-step120-qwen3-4b/bfcl_summary.json`): Overall **39.75% (318/800, +8.63 pp)** — `base 50.5% (+14.5)`, `long_ctx 32.5% (+9.5)`, `miss_func 42.5% (+8.0)`, `miss_param 33.5% (+2.5)` | **`force_terminated=14`**, `inf_err=29`, `logic_err=439`.
+  - **Run 3 Step-240** (`bfcl-v3-step240-qwen3-4b/bfcl_summary.json`): Overall **44.13% (353/800, +13.00 pp / +104 tasks over Step-0!)** — `base 54.5% (+18.5)`, `long_ctx 37.0% (+14.0)`, `miss_func 45.5% (+11.0)`, `miss_param 39.5% (+8.5)` | **`force_terminated=11` (all-time low!)**, `inf_err=28`, `logic_err=408`.
+  - Surpasses EnvFactory paper Qwen3-4B RL-only (`41.38%`, `+7.88 pp` over its `33.50%` base) in both absolute accuracy (**`+2.75 pp`**) and relative gain (**`+5.12 pp`**), and nearly matches EnvFactory SFT-only (`44.25%`) with **zero SFT**.
+- **Active overnight run & disk cleanup**:
+  - Cleaned superseded Run 1/Run 2 `ckpt/` + `bfcl-v2-*/hf_model` (~350 GB freed → `1.1 TB` available on `/data/zju-48`).
+  - Launched native seamless resume **Step 240 → 360** (`SUPERVISOR_PID=2295253`, verified `Rewind step 241: rows=200` healthy), ETA ~07:30–08:00 CST.
+- **Next**:
+  - Evaluate `global_step_360` (and optionally `global_step_300` / `global_step_320`) on official BFCL v4 (`40960` ctx) once finished; verify 8/8 NPUs free.
