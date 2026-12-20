@@ -15,7 +15,8 @@ compare. An exercise is the missing step in between: the same difficulty, solved
     retest    the parent, which is out of training from discovery to this point, is tried again. These
               attempts are recorded and never trained on.
 
-A random share of stuck tasks gets no exercises and is retested on the same clock (the control group).
+A random share of stuck tasks gets no exercises and is retested once, at the same time as the practised tasks
+found by the same scan (the control group).
 State lives in the pool snapshot, so a restart resumes with the training step it belongs to.
 """
 
@@ -24,7 +25,6 @@ import json
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass, field
-from math import ceil
 from random import Random
 from statistics import median
 from time import time
@@ -70,9 +70,9 @@ class TargetedConfig:
     max_practising: int = 4       # stuck tasks practised at the same time
     groups_per_round: int = 16    # trained exercise groups before a retest
     max_round_steps: int = 48     # a round ends after this many steps in any case
-    control_steps: int = 32       # control waiting time until treated rounds give a median
+    control_steps: int = 32       # a control task without a practised task from its scan waits this long
     retest_pass_rate: float = 0.5
-    rounds: int = 2
+    rounds: int = 2               # of practice; control tasks are retested once
     dead_groups: int = 2          # groups in a row without one success retire an exercise
 
 
@@ -196,7 +196,6 @@ class TargetedPractice:
         # The stuck step need not use an earlier result, so that rule of ordinary synthesis is off here.
         self.config = DEFAULTS | proposer_config | {"min_calls": 2, "min_dependent": 0}
         self.records: dict[str, Stuck] = {}
-        self.treated_rounds: list[int] = []  # lengths in steps, the control group's clock
         self.last_scan = 0
         self.jobs: dict[str, asyncio.Task] = {}
         self.tasks: dict[str, object] = {}   # built exercises, rebuilt from their specs after a restart
@@ -209,11 +208,10 @@ class TargetedPractice:
     # State -----------------------------------------------------------------------------------------
 
     def dump(self) -> dict:
-        return {"records": [asdict(r) for r in self.records.values()], "last_scan": self.last_scan,
-                "treated_rounds": self.treated_rounds}
+        return {"records": [asdict(r) for r in self.records.values()], "last_scan": self.last_scan}
 
     def load(self, state: dict) -> None:
-        self.last_scan, self.treated_rounds = state["last_scan"], state["treated_rounds"]
+        self.last_scan = state["last_scan"]
         for row in state["records"]:
             record = Stuck(**{**row, "exercises": [Exercise(**e) for e in row["exercises"]]})
             self.records[record.id] = record
@@ -517,8 +515,13 @@ class TargetedPractice:
         if record.group == "treated" and record.exercises:
             return (record.round_trained >= self.cfg.groups_per_round or waited >= self.cfg.max_round_steps
                     or (waited > 0 and not any(e.status == "active" for e in record.exercises)))
-        clock = ceil(median(self.treated_rounds)) if self.treated_rounds else self.cfg.control_steps
-        return waited >= max(1, clock)
+        # The Solver improves with every step, also while practised tasks wait for a slot. A control task is
+        # therefore retested together with the practised tasks of its own scan: once half of them were.
+        practised = [r for r in self.records.values() if r.found_step == record.found_step
+                     and r.group == "treated" and (r.exercises or r.status == "authoring")]
+        if practised:
+            return 2 * sum(bool(r.retests) for r in practised) >= len(practised)
+        return self.loop.step - record.found_step >= self.cfg.control_steps
 
     async def retest(self, record: Stuck, client, *, final: bool = False) -> None:
         trials = await self.draw(self.parent(record), record.k_b, self.loop.cfg.group_size, client,
@@ -527,13 +530,11 @@ class TargetedPractice:
             return
         waited, wins = self.loop.step - record.round_step, self.wins(trials)
         passed = wins / len(trials) >= self.cfg.retest_pass_rate
-        result = {"round": record.round, "step": self.loop.step, "waited": waited, "wins": wins, "tries": len(trials),
+        result = {"round": record.round, "step": self.loop.step, "waited": waited,
+                  "since_found": self.loop.step - record.found_step, "wins": wins, "tries": len(trials),
                   "passed": passed, "trained": record.round_trained, "exercises": len(record.exercises), "final": final}
         record.retests.append(result)
-        if record.group == "treated" and record.exercises and not final:
-            self.treated_rounds.append(waited)
-        more = record.round < self.cfg.rounds and (record.group == "control" or not record.exercises or any(
-            e.status == "active" for e in record.exercises))
+        more = record.round < self.cfg.rounds and any(e.status == "active" for e in record.exercises)
         if not passed and more and not final:
             self.begin_round(record)
         else:
@@ -558,7 +559,7 @@ class TargetedPractice:
         self.collect_jobs()
         waiting = [(r, c) for r in self.open() for c in list(r.candidates)]
         await asyncio.gather(*(self.check(r, c, client) for r, c in waiting))
-        for record in self.open():
+        for record in sorted(self.open(), key=lambda r: not r.exercises):  # controls follow practised tasks
             if self.retest_due(record):
                 await self.retest(record, client)
         if self.loop.step >= self.loop.cfg.total_steps - 1:
@@ -586,7 +587,9 @@ class TargetedPractice:
             return {"tasks": len(records), "retested": len(first),
                     "before": sum(r.before for r in best) / max(1, sum(r.tries for r in best)),
                     "first_retest": sum(t["wins"] for t in first) / max(1, sum(t["tries"] for t in first)),
-                    "passed": sum(any(t["passed"] for t in r.retests) for r in best),
+                    "steps_since_found": median(t["since_found"] for t in first) if first else None,
+                    "passed_first": sum(t["passed"] for t in first),
+                    "passed_later": sum(any(t["passed"] for t in r.retests[1:]) for r in best),
                     "groups_trained": sum(e.trained for r in records for e in r.exercises)}
         records = list(self.records.values())
         tried = Counter(reason.split(":")[0] for r in records for rs in r.feedback.values() for reason in rs)

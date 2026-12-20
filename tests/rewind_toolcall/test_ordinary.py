@@ -1,6 +1,7 @@
 """Ordinary synthesis that tries a task before admitting it, with a scripted Solver and Proposer (CPU only)."""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -11,7 +12,7 @@ from autoenvscaling.rewind.ledger import BudgetLedger
 from autoenvscaling.rewind_toolcall.loop import ToolCallLoop, ToolCallPool, task_from_spec
 from autoenvscaling.rewind_toolcall.oracle import build_task
 from autoenvscaling.rewind_toolcall.ordinary import SynthesisConfig
-from autoenvscaling.rewind_toolcall.proposer import Generator
+from autoenvscaling.rewind_toolcall.proposer import Generator, Rejected, parse_proposal
 from autoenvscaling.rewind_toolcall.rollouts import Rollouts
 from autoenvscaling.rewind_toolcall.train import load_config, load_synthesis
 
@@ -176,3 +177,14 @@ async def test_both_kinds_of_synthesis_run_side_by_side(tmp_path):
     await run(loop, specs)
     trained = {r["group_id"] for rows, _ in trainer.batches for r in rows}
     assert any("targeted-" in g for g in trained) and any("generated-" in g for g in trained)
+
+
+@pytest.mark.parametrize("change", [{"calls": "Library-get_book"}, {"calls": ["Library-get_book"]},
+                                    {"calls": [{"name": "Library-get_book", "arguments": []}]},
+                                    {"calls": [{"name": "Library-get_book", "arguments": {}, "masked_arguments": 1}]},
+                                    {"servers": [["Library"]]}])
+def test_a_malformed_task_is_sent_back_and_does_not_stop_the_job(change):
+    data = spec(1)
+    body = {"servers": data["servers"], "instruction": "x", "initial_state": data["initial"], "calls": data["calls"]}
+    with pytest.raises(Rejected):
+        parse_proposal("<task>" + json.dumps(body | change) + "</task>")

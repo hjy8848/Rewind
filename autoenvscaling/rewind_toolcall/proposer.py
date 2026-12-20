@@ -128,6 +128,14 @@ def parse_proposal(text: str) -> dict:
         data = json.loads(blocks[0].strip())
         if not isinstance(data["instruction"], str):
             raise Rejected("`instruction` must be a string")
+        if not all(isinstance(server, str) for server in data["servers"]):
+            raise Rejected("`servers` must be a list of names")
+        for call in data["calls"]:
+            masked = call.get("masked_arguments") if isinstance(call, dict) else ()
+            if not (isinstance(call, dict) and isinstance(call.get("name"), str)
+                    and isinstance(call.get("arguments", {}), dict)
+                    and (masked is None or isinstance(masked, list) and all(isinstance(m, str) for m in masked))):
+                raise Rejected("Every call needs a `name`, an `arguments` object and a list `masked_arguments`")
         return {"servers": list(data["servers"]), "instruction": [{"role": "user", "content": data["instruction"]}],
                 "initial": dict(data["initial_state"]), "calls": list(data["calls"]),
                 "new_servers": dict(data.get("new_servers") or {})}

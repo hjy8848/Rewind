@@ -168,8 +168,36 @@ async def test_batch_size_stays_the_same(tmp_path):
 async def test_control_tasks_get_no_exercises_but_are_retested(tmp_path):
     loop, specs = make(tmp_path, steps=20, targeted=replace(FAST, control_share=1.0))
     await run(loop, specs)
-    assert events(tmp_path, "retest") and all(r["group"] == "control" for r in events(tmp_path, "retest"))
+    retests = events(tmp_path, "retest")
+    assert retests and all(r["group"] == "control" for r in retests)
+    assert len({r["id"] for r in retests}) == len(retests)  # once each
     assert not events(tmp_path, "exercise_checked")
+
+
+def test_control_tasks_are_retested_with_the_practised_tasks_of_their_scan(tmp_path):
+    loop, _ = make(tmp_path, steps=200)
+    practice = loop.targeted
+
+    def stuck(name, group, status, found=20, exercises=("x",), retests=()):
+        record = Stuck(name, name, 1, 2, found, 0, 16, [], [], group=group, status=status, round_step=found,
+                       exercises=list(exercises), retests=list(retests))
+        practice.records[name] = record
+        return record
+    control = stuck("control", "control", "practising", exercises=())
+    empty = stuck("no exercise passed", "treated", "practising", exercises=())
+    first, second = stuck("a", "treated", "practising"), stuck("b", "treated", "queued")
+    stuck("c", "treated", "authoring", exercises=())
+    stuck("other scan", "treated", "passed", found=60, retests=[{}])
+    loop.step = 100
+    assert not practice.retest_due(control) and not practice.retest_due(empty)
+    first.retests.append({})
+    assert not practice.retest_due(control)  # one of three
+    second.retests.append({})
+    assert practice.retest_due(control) and practice.retest_due(empty)
+    alone = stuck("alone", "control", "practising", found=99, exercises=())
+    assert not practice.retest_due(alone)
+    loop.step = 99 + practice.cfg.control_steps
+    assert practice.retest_due(alone)
 
 
 async def test_a_task_issue_is_released_without_exercises(tmp_path):

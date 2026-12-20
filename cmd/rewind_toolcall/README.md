@@ -86,7 +86,8 @@ fails from one start and almost always succeeds from the next. Targeted practice
 4. Two of the eight groups per batch are exercises. They always start from step 0.
 5. After 16 trained groups (48 steps at most) the parent is retested; >= 50% passes, and a failure gets a
    second round. The parent is not trained on from discovery to its last retest, nor are retest attempts.
-6. A random quarter of the stuck tasks gets no exercises and is retested on the same clock.
+6. A random quarter of the stuck tasks gets no exercises. Each is retested once, when half of the practised
+   tasks found by the same scan have been, so both groups had the same time to improve.
 
 `targeted_summary.json` compares the treated and control groups, `targeted_events.jsonl` has every
 decision and `targeted_calls.jsonl` every Proposer reply. The worker stops serving after the last update,
