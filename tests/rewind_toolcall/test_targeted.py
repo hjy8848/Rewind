@@ -16,14 +16,20 @@ from autoenvscaling.rewind_toolcall.oracle import build_task
 from autoenvscaling.rewind_toolcall.proposer import Generator, Rejected
 from autoenvscaling.rewind_toolcall.rollouts import Rollouts
 from autoenvscaling.rewind_toolcall.solver import EpisodeConfig, call_text, run_episode
-from autoenvscaling.rewind_toolcall.targeted import ON_HOLD, Stuck, TargetedConfig, parse_diagnosis
+from autoenvscaling.rewind_toolcall.targeted import (
+    ON_HOLD,
+    Stuck,
+    TargetedConfig,
+    parse_diagnosis,
+    with_hint,
+)
 from autoenvscaling.rewind_toolcall.train import load_config, load_targeted
 
 from .helpers import Solver, Trainer, library, spec
 from .test_loop import CONFIG, proposer_factory, read
 
 DIAGNOSIS = {"did": "stops", "should": "reserve", "task_issue": False, "task_issue_reason": "",
-             "causes": [{"cause": "A", "trigger": "a"}, {"cause": "B", "trigger": "b"}]}
+             "cause": "Cause A", "trigger": "a", "hint": "Check what is still missing."}
 FAST = TargetedConfig(enabled=True, scan_start=3, scan_interval=4, control_share=0.0, exercises=2,
                       slots_per_batch=1, groups_per_round=3, max_round_steps=12, control_steps=3)
 
@@ -52,7 +58,9 @@ class Proposer:
 def stuck_at_two(task_id, k, seed):
     """Pool tasks 0-2 are cliffs: they fail from steps 0 and 1 except one time in sixteen, and always succeed
     once step 2 is done. Exercises are solved one time in four, and always once step 2 is done. The other pool
-    tasks are ordinary: half of their attempts succeed."""
+    tasks are ordinary: half of their attempts succeed. A reminder solves a cliff."""
+    if "+hint" in task_id:
+        return seed % 8 == 0
     if "targeted-" in task_id:
         return k < 2 and seed % 4 != 0
     if task_id.startswith("test/") and int(task_id[5:]) > 2:
@@ -84,7 +92,7 @@ def make(out, *, steps, targeted=FAST, proposer=None, trainer=None, fails=stuck_
 
 
 class Checked:
-    """Tasks of candidates still being checked, which the scripted Solver must be able to look up."""
+    """Candidates still being checked and parents with a reminder, for the scripted Solver to look up."""
 
     def __init__(self, _out):
         self.loop = None
@@ -94,6 +102,9 @@ class Checked:
         for record in self.loop.targeted.records.values():
             for candidate in record.candidates:
                 yield build_task(self.loop.pool.data, candidate["spec"])
+            if record.status == "hinting":
+                parent = self.loop.targeted.parent(record)
+                yield replace(with_hint(parent, record.diagnosis["hint"]), task_id=parent.task_id + "+hint")
 
 
 async def run(loop, specs):
@@ -119,10 +130,17 @@ def test_perfect_probe_moves_back_only_when_asked():
         assert state.k_star == expected
 
 
-def test_diagnosis_must_be_complete():
-    assert parse_diagnosis(f"<diagnosis>{json.dumps(DIAGNOSIS)}</diagnosis>")["causes"][1]["cause"] == "B"
-    for text in ("nothing", "<diagnosis>{}</diagnosis>",
-                 f"<diagnosis>{json.dumps(DIAGNOSIS | {'causes': []})}</diagnosis>"):
+def test_diagnosis_must_be_complete_and_its_hint_may_not_give_the_step_away():
+    calls = [{"name": "Library-get_book", "arguments": {"book_id": "B-177", "options": {"tags": ["Atlas"]}}}]
+
+    def parse(**change):
+        return parse_diagnosis(f"<diagnosis>{json.dumps(DIAGNOSIS | change)}</diagnosis>", calls)
+    assert parse()["cause"] == "Cause A" and parse(task_issue=True, hint="")["task_issue"]
+    for change in ({"cause": ""}, {"hint": None}, {"hint": "Use get_book first."}, {"hint": "Look at b-177."},
+                   {"hint": "Open the atlas."}):
+        with pytest.raises(Rejected):
+            parse(**change)
+    for text in ("nothing", "<diagnosis>{}</diagnosis>", "<diagnosis>[]</diagnosis>"):
         with pytest.raises(Rejected):
             parse_diagnosis(text)
 
@@ -141,17 +159,23 @@ async def test_whole_cycle_keeps_the_parent_out_of_training(tmp_path):
         for step, (rows, _) in enumerate(trainer.batches, 1):
             if row["step"] < step <= end:
                 assert all(r["group_id"].rsplit("@k", 1)[0] != row["task_id"] for r in rows)
-    # The diagnosis sees both kinds of attempts, and its causes reach different exercises.
+    # The diagnosis sees both kinds of attempts. The tested cause reaches the author, the reminder no one else.
     first = next(p for p in proposer.prompts if "Find out WHY" in p)
     assert "Failed attempts" in first and "Successful attempts" in first
     written = [p for p in proposer.prompts if "stuck_steps" in p]
-    assert any("Suspected cause: A" in p for p in written) and any("Suspected cause: B" in p for p in written)
+    assert written and all("Cause: Cause A" in p for p in written)
+    assert all(row["helped"] for row in events(tmp_path, "hint_tried"))
+    assert "Reminder:" not in json.dumps([rows for rows, _ in trainer.batches], default=str)
+    # Whoever passes goes on from just before the stuck step, whoever does not leaves.
+    for record in loop.targeted.records.values():
+        if record.status in ("passed", "failed"):
+            assert loop.pool.entries[record.task_id].status == ("active" if record.status == "passed" else "retired")
     # Exercises start from step 0, and retest attempts are not trained on.
     practice = [r for rows, _ in trainer.batches for r in rows if "targeted-" in r["group_id"]]
     assert practice and {r["metadata"]["k"] for r in practice} == {0}
     trained = {r["trajectory_id"] for rows, _ in trainer.batches for r in rows}
     tested = {r["trajectory"]["trajectory_id"] for r in read(tmp_path / "rollouts.jsonl")
-              if r["scope"].startswith(("retest", "scan", "check"))}
+              if r["scope"].startswith(("retest", "scan", "check", "hint"))}
     assert tested and not trained & tested
     summary = json.loads((tmp_path / "targeted_summary.json").read_text())
     assert summary["treated"]["groups_trained"] == len({r["group_id"] for r in practice})
@@ -200,10 +224,44 @@ def test_control_tasks_are_retested_with_the_practised_tasks_of_their_scan(tmp_p
     assert practice.retest_due(alone)
 
 
-async def test_a_task_issue_is_released_without_exercises(tmp_path):
+@pytest.mark.parametrize("good_at, status", [(0, "hinted"), (1, "hinted"), (None, "cause_unknown")])
+async def test_a_cause_is_accepted_only_if_its_reminder_helps(tmp_path, good_at, status):
+    class Guessing(Proposer):
+        async def complete(self, messages, **kwargs):
+            if "<diagnosis>" in messages[0]["content"]:
+                second = "Name a different one" in messages[0]["content"]
+                self.diagnosis = DIAGNOSIS | {"cause": f"guess {int(second)}", "hint": f"reminder {int(second)}"}
+            return await super().complete(messages, **kwargs)
+
+    def fails(task_id, k, seed):
+        if "+hint" in task_id:
+            record = next(r for r in loop.targeted.records.values() if r.task_id == task_id[:-5])
+            return len(record.hints) != good_at
+        return stuck_at_two(task_id, k, seed)
+    proposer = Guessing()
+    loop, specs = make(tmp_path, steps=14, proposer=proposer, fails=fails)
+    await run(loop, specs)
+    tried = {}
+    for row in events(tmp_path, "hint_tried"):
+        tried.setdefault(row["id"], []).append(row["helped"])
+    expected = [False, False] if good_at is None else [False] * good_at + [True]
+    assert tried and all(expected[:len(row)] == row for row in tried.values())
+    assert any(row == expected for row in tried.values())
+    written = [p for p in proposer.prompts if "stuck_steps" in p]
+    if status == "cause_unknown":
+        assert not written
+        done = [r for r in loop.targeted.records.values() if len(r.hints) == 2]
+        assert all(r.status == status and not r.group and loop.pool.entries[r.task_id].status == "retired"
+                   for r in done)
+    else:
+        assert written and all(f"Cause: guess {good_at}" in p for p in written)
+
+
+async def test_a_task_issue_leaves_without_exercises(tmp_path):
     loop, specs = make(tmp_path, steps=12, proposer=Proposer(DIAGNOSIS | {"task_issue": True}))
     await run(loop, specs)
     assert {r.status for r in loop.targeted.records.values()} == {"task_issue"}
+    assert all(loop.pool.entries[r.task_id].status == "retired" for r in loop.targeted.records.values())
     assert not any(e.status == ON_HOLD for e in loop.pool.entries.values())
 
 
@@ -229,7 +287,7 @@ async def test_an_exercise_is_a_step_and_not_another_cliff(tmp_path, alone, help
     async def draw(_task, k, n, _client, _scope):
         return [SimpleNamespace(reward=float(i < wins[k])) for i in range(n)]
     practice.draw = draw
-    candidate = {"sample": 0, "spec": spec(5) | {"task_id": "targeted-x"}, "stuck": [2, 2], "cause": "A"}
+    candidate = {"sample": 0, "spec": spec(5) | {"task_id": "targeted-x"}, "stuck": [2, 2]}
     record = Stuck("stuck-x", "test/0", 1, 2, 0, 0, 16, [], [], candidates=[candidate])
     practice.records[record.id] = record
     await practice.check(record, candidate, None)

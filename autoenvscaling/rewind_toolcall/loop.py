@@ -5,6 +5,7 @@ veRL update/receipt protocol are all inherited from `rewind_pddl`; only the task
 endpoint client, group building and the exercise assignment differ.
 """
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -183,7 +184,6 @@ class ToolCallLoop(PDDLLoop):
         if parts and self.step < self.cfg.total_steps:
             handle = await self.trainer.acquire()
             async with self.client_factory(handle.endpoint) as client:
-                for part in parts:
-                    await part.step(client)
+                await asyncio.gather(*(part.step(client) for part in parts))
             self.save()
         await super().maintain()

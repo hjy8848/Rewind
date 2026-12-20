@@ -484,3 +484,13 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Control tasks were retested on a clock that started at once, while practised tasks first waited for a slot. A schedule simulation gave a median of 41 steps from discovery to retest for controls and 133 for practised tasks, so general progress alone would have favoured practice. Controls are now retested once, with the practised tasks of their own scan. `targeted_summary.json` reports the waiting time of both groups.
   - A reply with the wrong JSON types (for example a call written as plain text) raised an unexpected error, and the same question was then asked again at every step. It is now rejected with a reason like any other bad reply.
   - Do not use `--steps 30` for a pilot: the run would close all open practice at its last step, and a later resume could not continue it. Start with the full `--steps 360` and look at the files while it runs.
+
+---
+
+## 2026-12-21 - Claude, rewind-phase-2-3 (changes to `targeted` before Run 4)
+
+- The diagnosis now names one cause and a reminder. The Solver tries the stuck step with the reminder, and exercises are written only for a cause whose reminder helped (two guesses at most). Status `cause_unknown` is new; `targeted_summary.json` counts tried and helpful reminders.
+- Tasks that stay stuck, have no confirmed cause or are at fault now leave the pool. Before, they went back to the start after the stuck step, where they are always solved, and no review rule ever retired them.
+- Scans: every 10 steps 8 tasks instead of every 40 steps 32. The cost is the same, stuck tasks are found earlier and arrive evenly.
+- Exercise checks, reminder tests, practised retests and the trials of ordinary new tasks now run side by side. They ran one after the other, and training waited for each.
+- Tests use a scripted Solver and Proposer. Nothing here has run with a real model.

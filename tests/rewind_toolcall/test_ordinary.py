@@ -14,6 +14,7 @@ from autoenvscaling.rewind_toolcall.oracle import build_task
 from autoenvscaling.rewind_toolcall.ordinary import SynthesisConfig
 from autoenvscaling.rewind_toolcall.proposer import Generator, Rejected, parse_proposal
 from autoenvscaling.rewind_toolcall.rollouts import Rollouts
+from autoenvscaling.rewind_toolcall.targeted import with_hint
 from autoenvscaling.rewind_toolcall.train import load_config, load_synthesis
 
 from .helpers import Solver, Trainer, library, spec
@@ -45,7 +46,9 @@ def make(out, *, steps, fails=half, arm="b2", targeted=None, proposer=None, trai
         practice = loop.targeted
         if practice:
             trying += [c["spec"] for r in practice.records.values() for c in r.candidates]
-        return [*pool._tasks.values(), *(practice.tasks.values() if practice else ()),
+        hinted = [replace(with_hint(practice.parent(r), r.diagnosis["hint"]), task_id=r.task_id + "+hint")
+                  for r in (practice.records.values() if practice else ()) if r.status == "hinting"]
+        return [*pool._tasks.values(), *hinted, *(practice.tasks.values() if practice else ()),
                 *(build_task(pool.data, s) for s in trying)]
 
     @asynccontextmanager

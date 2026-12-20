@@ -43,8 +43,8 @@ commit_perfect_probe = true  # 8/8 from an earlier start moves the start there
 
 [targeted]                   # only `--arm targeted` reads this; untuned starting values
 scan_start = 20
-scan_interval = 40
-scan_tasks = 32
+scan_interval = 10
+scan_tasks = 8
 control_share = 0.25         # stuck tasks that get no exercises, for comparison
 slots_per_batch = 2          # of envs_per_batch
 groups_per_round = 16        # exercise groups trained before the parent is retested

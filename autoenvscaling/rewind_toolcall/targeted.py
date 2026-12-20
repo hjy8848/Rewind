@@ -7,13 +7,16 @@ compare. An exercise is the missing step in between: the same difficulty, solved
     scan      every `scan_interval` steps, hard tasks are tried from every legal start. "Stuck" means the
               Solver succeeds when started after some step and fails when started just before it.
               Scanned tasks that are not stuck go on from the earliest start that works.
-    diagnose  one Proposer call compares failed and successful attempts and writes down why it fails.
+    diagnose  one Proposer call compares failed and successful attempts and names one cause and a reminder.
+    hint      the Solver tries the stuck step again with that reminder. Only if it then succeeds is the cause
+              accepted; otherwise the Proposer is told so and guesses once more.
     author    a second call writes exercises from that diagnosis.
     check     an exercise is kept only if the Solver alone solves it sometimes, and clearly more often once
               its stuck step is done.
     practise  exercises get reserved batch slots and always start from step 0.
     retest    the parent, which is out of training from discovery to this point, is tried again. These
-              attempts are recorded and never trained on.
+              attempts are recorded and never trained on. A task that stays stuck leaves the pool: from
+              neither side of its cliff is there anything left to learn.
 
 A random share of stuck tasks gets no exercises and is retested once, at the same time as the practised tasks
 found by the same scan (the control group).
@@ -24,7 +27,7 @@ import asyncio
 import json
 import re
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from random import Random
 from statistics import median
 from time import time
@@ -48,21 +51,24 @@ from .proposer import (
 )
 
 ON_HOLD = "on_hold"  # the parent's pool status: not sampled, not reviewed, not retired
-OPEN = ("diagnosing", "authoring", "queued", "practising")
+OPEN = ("diagnosing", "hinting", "authoring", "queued", "practising")
 
 
 @dataclass(frozen=True)
 class TargetedConfig:
     enabled: bool = False
     scan_start: int = 20
-    scan_interval: int = 40
-    scan_tasks: int = 32
+    scan_interval: int = 10
+    scan_tasks: int = 8
     max_open: int = 16            # no new scan results beyond this many unfinished tasks
     hard_k0_rate: float = 0.25    # only tasks at or below this rate from step 0 are scanned
     fail_rate: float = 0.25       # "fails" / "succeeds" in the scan
     solve_rate: float = 0.75      # also for an exercise with its stuck step done
     exercise_max_rate: float = 0.5   # an exercise alone: at least one success and at most this rate,
     exercise_min_gain: float = 0.375  # and its stuck step has to add at least this much
+    diagnoses: int = 2            # causes tried per stuck task
+    hint_rate: float = 0.5        # a cause is accepted if its reminder lifts the Solver to this rate
+    hint_min_gain: float = 0.375  # and by at least this much
     control_share: float = 0.25
     exercises: int = 3
     author_tries: int = 3         # per exercise: the first proposal and its revisions
@@ -99,9 +105,11 @@ class Stuck:
     tries: int
     failures: list[list[dict]]    # generated turns of failed attempts from k_b
     successes: list[list[dict]]   # generated turns of successful attempts from k_star
-    group: str = ""               # treated | control, drawn after the diagnosis
-    status: str = "diagnosing"    # OPEN states, then passed | failed | task_issue | diagnosis_failed
+    group: str = ""               # treated | control, drawn once the cause is known
+    status: str = "diagnosing"    # OPEN states, then passed | failed | task_issue | cause_unknown |
+                                  # diagnosis_failed
     diagnosis: dict | None = None
+    hints: list[dict] = field(default_factory=list)  # every tried cause with its reminder and result
     candidates: list[dict] = field(default_factory=list)     # valid specs waiting for the Solver check
     feedback: dict[str, list[str]] = field(default_factory=dict)  # sample -> reasons of rejected tries
     closed_samples: list[int] = field(default_factory=list)
@@ -116,6 +124,7 @@ _DIAGNOSIS = re.compile(r"<diagnosis>((?:(?!<diagnosis>).)*?)</diagnosis>", re.D
 
 
 def diagnosis_prompt(task, stuck: Stuck) -> str:
+    tried = "".join(f"\n- {h['cause']} (reminder: {h['hint']})" for h in stuck.hints)
     return f"""An agent was tested on one tool-use task from different starting points. When reference steps
 1-{stuck.k_star} are done for it, it succeeds. When only steps 1-{stuck.k_b} are done, it succeeds in {stuck.before} of
 {stuck.tries} attempts. So it is stuck on reference steps {stuck.k_b + 1}-{stuck.k_star}. This was measured; do not question it.
@@ -131,36 +140,60 @@ Failed attempts (steps 1-{stuck.k_b} done for the agent):
 
 Successful attempts (steps 1-{stuck.k_star} done for the agent):
 {_clip(stuck.successes, 6000)}
+{"These causes were wrong, because their reminder did not help. Name a different one:" + tried if tried else ""}
 
 Compare them and reply with EXACTLY ONE <diagnosis>...</diagnosis> block holding one JSON object:
 {{"did": "what the agent actually does at the stuck step",
  "should": "what it has to do there",
- "causes": [{{"cause": "most likely reason", "trigger": "what a different task must contain to provoke the same mistake"}},
-            {{"cause": "a second, different reason", "trigger": "..."}}],
+ "cause": "the most likely reason",
+ "trigger": "what a different task must contain to provoke the same mistake",
+ "hint": "one sentence that would help the agent if, and only if, this cause is right",
  "task_issue": false,
  "task_issue_reason": ""}}
+The agent will try the task again with your hint, to test the cause. The hint says what to pay attention to, in
+general words. It must not say what to do here: no tool names and no argument values of the stuck steps.
 Set "task_issue" to true if the attempts already do everything the user asked for and fail only because the
 reference contains a step the user neither asked for nor needs."""
 
 
-def parse_diagnosis(text: str) -> dict:
+def _texts(value) -> list[str]:
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _texts(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in _texts(item)]
+    return [value] if isinstance(value, str) else []
+
+
+def parse_diagnosis(text: str, stuck_calls=()) -> dict:
     blocks = _DIAGNOSIS.findall(text.rsplit("</think>", 1)[-1])
     if len(blocks) != 1:
         raise Rejected("Return exactly one <diagnosis> block")
     try:
         data = json.loads(blocks[0].strip())
-        causes = [{"cause": str(c["cause"]), "trigger": str(c["trigger"])} for c in data["causes"]]
-        result = {"did": str(data["did"]), "should": str(data["should"]), "causes": causes,
-                  "task_issue": data.get("task_issue") is True,
-                  "task_issue_reason": str(data.get("task_issue_reason") or "")}
-    except (ValueError, KeyError, TypeError) as exc:
+        result = {key: str(data.get(key) or "").strip() for key in
+                  ("did", "should", "cause", "trigger", "hint", "task_issue_reason")}
+        result["task_issue"] = data.get("task_issue") is True
+    except (ValueError, AttributeError) as exc:
         raise Rejected(f"Unreadable diagnosis: {type(exc).__name__}: {exc}") from exc
-    if not causes and not result["task_issue"]:
-        raise Rejected("Give at least one cause")
+    if result["task_issue"]:
+        return result
+    if missing := [key for key in ("did", "should", "cause", "trigger", "hint") if not result[key]]:
+        raise Rejected(f"Fill in {missing}")
+    for call in stuck_calls:
+        names = [call["name"], call["name"].split("-", 1)[-1]]
+        secrets = [n for n in names if "_" in n or "-" in n] + [v for v in _texts(call["arguments"]) if len(v) > 2]
+        if any(secret.lower() in result["hint"].lower() for secret in secrets):
+            raise Rejected("The hint gives the stuck step away: leave out tool names and argument values")
     return result
 
 
-def author_prompt(task, stuck: Stuck, cause: dict, feedback: list[str], config: dict, cfg: TargetedConfig,
+def with_hint(task, hint: str):
+    """The same task with a reminder under the user's request."""
+    *before, request = task.instruction
+    return replace(task, instruction=[*before, {**request, "content": f"{request['content']}\n\nReminder: {hint}"}])
+
+
+def author_prompt(task, stuck: Stuck, feedback: list[str], config: dict, cfg: TargetedConfig,
                   tries: int) -> str:
     previous = "".join(f"\n- {reason}" for reason in feedback)
     return f"""Write ONE new tool-use task that makes an agent practise the one thing it gets wrong.
@@ -171,8 +204,8 @@ Task it is stuck on:
 It is stuck on reference steps {stuck.k_b + 1}-{stuck.k_star}.
 What it does there: {stuck.diagnosis["did"]}
 What it should do: {stuck.diagnosis["should"]}
-Suspected cause: {cause["cause"]}
-What provokes the mistake: {cause["trigger"]}
+Cause: {stuck.diagnosis["cause"]}
+What provokes the mistake: {stuck.diagnosis["trigger"]}
 
 Your task will be tried by the same agent and is kept only if
 1. working alone from the start, it succeeds sometimes: at least once in {tries} attempts and in at most
@@ -319,8 +352,9 @@ class TargetedPractice:
 
     async def diagnose(self, record: Stuck):
         async with self.client_factory() as client:
-            return await self.ask(client, diagnosis_prompt(self.parent(record), record),
-                                  f"{record.id}:diagnosis", parse_diagnosis)
+            task = self.parent(record)
+            return await self.ask(client, diagnosis_prompt(task, record), f"{record.id}:diagnosis:{len(record.hints)}",
+                                  lambda text: parse_diagnosis(text, task.calls[record.k_b:record.k_star]))
 
     def missing(self, record: Stuck) -> list[int]:
         """Samples that have neither an exercise, a waiting candidate, nor used up their tries."""
@@ -328,19 +362,17 @@ class TargetedPractice:
         return [i for i in range(self.cfg.exercises) if i not in busy]
 
     async def author(self, record: Stuck):
-        parent, causes = self.parent(record), record.diagnosis["causes"]
-        # A second and third cause are tried by different samples, so the checks can tell them apart.
+        parent = self.parent(record)
         async with self.client_factory() as client:
             async def one(sample):
                 tried = list(record.feedback.get(str(sample), []))
-                cause = causes[sample % len(causes)]
                 number = len(tried)
 
                 def parse(text):
                     return self.read_exercise(text, record, parent, sample, number)
-                prompt = author_prompt(parent, record, cause, tried, self.config, self.cfg, self.loop.cfg.group_size)
+                prompt = author_prompt(parent, record, tried, self.config, self.cfg, self.loop.cfg.group_size)
                 spec = await self.ask(client, prompt, f"{record.id}:exercise:{sample}:{number}", parse)
-                return sample, spec and {"sample": sample, "cause": cause["cause"], **spec}
+                return sample, spec and {"sample": sample, **spec}
             results = await asyncio.gather(*(one(s) for s in self.missing(record)), return_exceptions=True)
         for result in results:
             if isinstance(result, Exception) and not isinstance(result, ConnectionError):
@@ -387,21 +419,35 @@ class TargetedPractice:
                         record.candidates.append(candidate)
 
     def after_diagnosis(self, record: Stuck, diagnosis: dict | None) -> None:
-        if diagnosis is None:
-            record.status = "diagnosis_failed"
-        else:
-            record.diagnosis = diagnosis
-            if diagnosis["task_issue"]:
-                record.status = "task_issue"
-            else:
-                # Drawn after the diagnosis and before authoring: both groups hold the same kind of tasks,
-                # and treated tasks whose exercises all fail the check still count as treated.
-                draw = Random(seed_for(self.loop.cfg.seed, "targeted-group", record.id)).random()
-                record.group = "control" if draw < self.cfg.control_share else "treated"
-                record.status = "queued" if record.group == "control" else "authoring"
+        record.diagnosis = diagnosis
+        record.status = ("diagnosis_failed" if diagnosis is None else "task_issue" if diagnosis["task_issue"]
+                         else "hinting")
         self.log("diagnosed", record, diagnosis=diagnosis)
-        if record.status in ("diagnosis_failed", "task_issue"):
-            self.release(record, record.k_star)
+        if record.status != "hinting":
+            self.loop.pool.retire(record.task_id)
+
+    async def try_hint(self, record: Stuck, client) -> None:
+        """Is the named cause right? Then a reminder of it has to help at the stuck step."""
+        cfg, number = self.cfg, len(record.hints)
+        trials = await self.draw(with_hint(self.parent(record), record.diagnosis["hint"]), record.k_b,
+                                 self.loop.cfg.group_size, client, f"hint{number}")
+        if not trials:
+            return  # endpoint failure: tried again at the next step
+        wins, rate = self.wins(trials), self.rate(trials)
+        helped = rate >= cfg.hint_rate and rate - record.before / record.tries >= cfg.hint_min_gain
+        record.hints.append({"cause": record.diagnosis["cause"], "hint": record.diagnosis["hint"], "wins": wins,
+                             "tries": len(trials), "helped": helped})
+        if helped:
+            # Drawn after the cause is known and before authoring: both groups hold the same kind of tasks,
+            # and treated tasks whose exercises all fail the check still count as treated.
+            draw = Random(seed_for(self.loop.cfg.seed, "targeted-group", record.id)).random()
+            record.group = "control" if draw < cfg.control_share else "treated"
+            record.status = "queued" if record.group == "control" else "authoring"
+        else:
+            record.status = "diagnosing" if len(record.hints) < cfg.diagnoses else "cause_unknown"
+        self.log("hint_tried", record, before=record.before, before_tries=record.tries, **record.hints[-1])
+        if record.status == "cause_unknown":
+            self.loop.pool.retire(record.task_id)
 
     def start_jobs(self) -> None:
         for record in self.open():
@@ -431,11 +477,11 @@ class TargetedPractice:
             return  # endpoint failure: the candidate waits for the next step
         record.candidates.remove(candidate)
         a, h = self.wins(alone), self.wins(helped)
-        self.log("exercise_checked", record, sample=sample, exercise=task.task_id, cause=candidate["cause"],
+        self.log("exercise_checked", record, sample=sample, exercise=task.task_id,
                  alone=a, helped=h, tries=n)
         if not a:
-            return self.reject(record, sample, f"too hard: the agent alone never succeeded in {len(alone)} attempts. Keep "
-                                               "the same difficulty but make the needed step easier to notice")
+            return self.reject(record, sample, f"too hard: the agent alone never succeeded in {len(alone)} attempts. "
+                                               "Keep the same difficulty but make the needed step easier to notice")
         if a / len(alone) > cfg.exercise_max_rate:
             return self.reject(record, sample, f"too easy: the agent alone succeeded {a}/{len(alone)} times, so your "
                                                "task does not provoke the mistake often enough")
@@ -539,13 +585,12 @@ class TargetedPractice:
             self.begin_round(record)
         else:
             record.status = "passed" if passed else "failed"
-            self.release(record, record.k_b if passed else record.k_star)
+            if passed:
+                self.loop.pool.entries[record.task_id].status = ACTIVE
+                self.set_start(record.task_id, record.k_b)
+            else:
+                self.loop.pool.retire(record.task_id)
         self.log("retest", record, before=record.before, before_tries=record.tries, **result)
-
-    def release(self, record: Stuck, k: int) -> None:
-        """Back to ordinary training from start `k`."""
-        self.loop.pool.entries[record.task_id].status = ACTIVE
-        self.set_start(record.task_id, k)
 
     def set_start(self, task_id: str, k: int) -> None:
         self.loop.pool.entries[task_id].searching_k = False
@@ -557,15 +602,16 @@ class TargetedPractice:
 
     async def step(self, client) -> None:
         self.collect_jobs()
-        waiting = [(r, c) for r in self.open() for c in list(r.candidates)]
-        await asyncio.gather(*(self.check(r, c, client) for r, c in waiting))
-        for record in sorted(self.open(), key=lambda r: not r.exercises):  # controls follow practised tasks
-            if self.retest_due(record):
-                await self.retest(record, client)
+        # Everything that needs the Solver runs side by side; training waits for the slowest one only.
+        await asyncio.gather(
+            *(self.check(r, c, client) for r in self.open() for c in list(r.candidates)),
+            *(self.try_hint(r, client) for r in self.open() if r.status == "hinting"),
+            *(self.retest(r, client) for r in self.open() if r.exercises and self.retest_due(r)))
+        # Controls follow the practised tasks of their scan.
+        await asyncio.gather(*(self.retest(r, client) for r in self.open() if not r.exercises and self.retest_due(r)))
         if self.loop.step >= self.loop.cfg.total_steps - 1:
-            for record in self.open():
-                if record.status == "practising" and record.round_step < self.loop.step:
-                    await self.retest(record, client, final=True)
+            await asyncio.gather(*(self.retest(r, client, final=True) for r in self.open()
+                                   if r.status == "practising" and r.round_step < self.loop.step))
             await self.close()
         else:
             if self.scan_due():
@@ -593,7 +639,9 @@ class TargetedPractice:
                     "groups_trained": sum(e.trained for r in records for e in r.exercises)}
         records = list(self.records.values())
         tried = Counter(reason.split(":")[0] for r in records for rs in r.feedback.values() for reason in rs)
+        hints = [h for r in records for h in r.hints]
         summary = {"step": self.loop.step, "status": Counter(r.status for r in records),
+                   "hints": {"tried": len(hints), "helped": sum(h["helped"] for h in hints)},
                    "treated": arm([r for r in records if r.group == "treated"]),
                    "control": arm([r for r in records if r.group == "control"]),
                    "exercises": {"accepted": sum(len(r.exercises) for r in records), "rejected": tried}}

@@ -75,18 +75,22 @@ Replaces the bottleneck state machine of `ours`; the code is `targeted.py`, the 
 REWIND needs a start from which the Solver sometimes succeeds. On a cliff there is none: it almost always
 fails from one start and almost always succeeds from the next. Targeted practice builds the missing step.
 
-1. From step 20, every 40 steps, 32 hard tasks are tried 8 times from every legal start. A task is stuck
+1. From step 20, every 10 steps, 8 hard tasks are tried 8 times from every legal start. A task is stuck
    when it fails (<= 25%) from one start and succeeds (>= 75%) from the next; both are tried 8 more times.
    Every other scanned task goes on from its earliest start with at least 25% success.
-2. A Proposer call explains the mistake from failed and successful attempts. It can also report that the
-   task itself is at fault, and the task is then released without exercises.
+2. A Proposer call names one cause and a one-sentence reminder that does not give the step away. The Solver
+   tries the stuck step 8 times with the reminder. The cause is accepted if it then solves at least 4, and at
+   least 37.5 points more than before. Otherwise the Proposer guesses once more. Reminders are never used in
+   training or retests. The call can also report that the task itself is at fault.
 3. A second call writes three exercises: the missing step between "almost always fails" and "almost always
    succeeds". Each is kept only if the Solver alone solves 1 to 4 of 8 attempts and, with the stuck step done,
    at least 6, and at least 3 more than alone. Rejected ones are rewritten twice at most.
 4. Two of the eight groups per batch are exercises. They always start from step 0.
 5. After 16 trained groups (48 steps at most) the parent is retested; >= 50% passes, and a failure gets a
    second round. The parent is not trained on from discovery to its last retest, nor are retest attempts.
-6. A random quarter of the stuck tasks gets no exercises. Each is retested once, when half of the practised
+6. A task leaves the pool if it stays stuck, if no cause is confirmed, or if the task itself is at fault:
+   on a cliff neither start has anything left to teach. The records keep it.
+7. A random quarter of the stuck tasks with a confirmed cause gets no exercises. Each is retested once, when half of the practised
    tasks found by the same scan have been, so both groups had the same time to improve.
 
 `targeted_summary.json` compares the treated and control groups, `targeted_events.jsonl` has every
