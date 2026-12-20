@@ -56,6 +56,7 @@ earlier turns are part of the request (context, never trained) and the reference
 | `b1` | k = 0, B1 filter | yes | no |
 | `b2` | REWIND | yes | no |
 | `ours` | REWIND | yes | yes |
+| `targeted` | REWIND | yes | replaced by targeted practice, below |
 
 ```bash
 # the veRL worker is started as for PDDL (same bridge directory protocol)
@@ -66,6 +67,44 @@ python -m autoenvscaling.rewind_toolcall.train --arm ours \
 
 Set `proposer.model` and `budget.gpu_hours_total` in `base.toml` first; the key is read from
 `AES_PROPOSER_API_KEY`.
+
+## Targeted practice (`--arm targeted`)
+
+Replaces the bottleneck state machine of `ours`; the code is `targeted.py`, the settings are `[targeted]`.
+
+REWIND needs a start from which the Solver sometimes succeeds. On a cliff there is none: it almost always
+fails from one start and almost always succeeds from the next. Targeted practice builds the missing step.
+
+1. From step 20, every 40 steps, 32 hard tasks are tried 8 times from every legal start. A task is stuck
+   when it fails (<= 25%) from one start and succeeds (>= 75%) from the next; both are tried 8 more times.
+   Every other scanned task goes on from its earliest start with at least 25% success.
+2. A Proposer call explains the mistake from failed and successful attempts. It can also report that the
+   task itself is at fault, and the task is then released without exercises.
+3. A second call writes three exercises: the missing step between "almost always fails" and "almost always
+   succeeds". Each is kept only if the Solver alone solves 1 to 4 of 8 attempts and, with the stuck step done,
+   at least 6, and at least 3 more than alone. Rejected ones are rewritten twice at most.
+4. Two of the eight groups per batch are exercises. They always start from step 0.
+5. After 16 trained groups (48 steps at most) the parent is retested; >= 50% passes, and a failure gets a
+   second round. The parent is not trained on from discovery to its last retest, nor are retest attempts.
+6. A random quarter of the stuck tasks gets no exercises and is retested on the same clock.
+
+`targeted_summary.json` compares the treated and control groups, `targeted_events.jsonl` has every
+decision and `targeted_calls.jsonl` every Proposer reply. The worker stops serving after the last update,
+so the last retests run one step before the end.
+
+## Ordinary synthesis that tries first (`[synthesis] try_first = true`)
+
+For `b1`, `b2` and `targeted`; the code is `ordinary.py`. `ours` needs the old background Generator.
+
+- Parents are tasks the Solver has already tried. The Proposer sees the success rate and failed attempts.
+- A new task is tried 8 times from step 0. Above 75% it goes back as too easy, at most twice. Below 25% it
+  is kept and starts in the middle (`b1` has no later starts and sends it back).
+- New tasks get half of the seats that retired tasks leave, and waiting initial tasks the rest.
+  `generated_task_audit.jsonl` has every decision and `ordinary_calls.jsonl` every Proposer reply.
+
+```bash
+python -m autoenvscaling.rewind_toolcall.train --arm targeted --config cmd/rewind_toolcall/run4_targeted.toml ...
+```
 
 ## Evaluation and isolation
 

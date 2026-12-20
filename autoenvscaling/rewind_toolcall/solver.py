@@ -33,6 +33,7 @@ class EpisodeConfig:
     max_tokens_per_turn: int = 2048
     temperature: float = 1.0
     thinking: bool = True
+    credit_unchanged_state: bool = True  # False: no state credit where nothing had to change
 
 
 def system_message(tools: list[dict], base: str = "") -> str:
@@ -114,16 +115,17 @@ def episode_turns(cfg: EpisodeConfig, remaining: int) -> int:
 
 def compute_train_reward(*, calls_ok: bool, state_ok: bool, n_made: int,
                          extra_calls: int, failed_calls: int, format_errors: int,
-                         termination_reason: str) -> float:
+                         termination_reason: str, state_credit: bool = True) -> float:
     """Continuous RL training reward in [0, 1], separate from binary episode_success.
 
     Zero on non-stopped episodes (budget_exhausted / truncated) and guards read-only no-op
-    (state_ok with 0 successful calls) from earning free 0.5 credit.
+    (state_ok with 0 successful calls) from earning free 0.5 credit. `state_credit=False` means the state
+    was already right at the start: it then earns its half only together with all required calls.
     """
     if termination_reason != "answered":
         return 0.0
     r_trace = 1.0 if calls_ok else 0.0
-    r_state = 1.0 if (state_ok and n_made > 0) else 0.0
+    r_state = 1.0 if (state_ok and n_made > 0 and (state_credit or calls_ok)) else 0.0
     r_base = 0.5 * r_trace + 0.5 * r_state
     penalty = 0.05 * extra_calls + 0.05 * failed_calls + 0.05 * format_errors
     return round(max(0.0, r_base - penalty), 6)
@@ -131,6 +133,7 @@ def compute_train_reward(*, calls_ok: bool, state_ok: bool, n_made: int,
 
 async def run_episode(task, k: int, client, cfg: EpisodeConfig, seed: int) -> ToolTrajectory:
     session, observations = task.session_at(k)
+    state_credit = cfg.credit_unchanged_state or session.state() != task.expected
     messages = build_messages(task, k, observations)
     result = ToolTrajectory(f"{task.task_id}@k{k}@{seed}", task.task_id, client.model, 0.0, k,
                             messages=messages, prompt_messages=len(messages))
@@ -187,6 +190,7 @@ async def run_episode(task, k: int, client, cfg: EpisodeConfig, seed: int) -> To
         failed_calls=result.failed_calls,
         format_errors=result.format_errors,
         termination_reason=result.termination_reason,
+        state_credit=state_credit,
     )
     if result.episode_success:
         result.outcome = "success"

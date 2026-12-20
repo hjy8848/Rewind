@@ -87,8 +87,10 @@ def test_arms_differ_only_in_the_intended_switches():
     loaded = {arm: load_config(CONFIG, arm) for arm in ARMS}
     assert {a: (c.mode, c.bottleneck.enabled, s) for a, (c, _, _, s) in loaded.items()} == {
         "static": ("b1", False, False), "b1": ("b1", False, True),
-        "b2": ("rewind", False, True), "ours": ("bottleneck", True, True)}
-    shared = [replace(c, mode="", bottleneck=replace(c.bottleneck, enabled=False)) for c, *_ in loaded.values()]
+        "b2": ("rewind", False, True), "ours": ("bottleneck", True, True),
+        "targeted": ("rewind", False, True)}
+    shared = [replace(c, mode="", bottleneck=replace(c.bottleneck, enabled=False),
+                      staircase=replace(c.staircase, commit_perfect_probe=False)) for c, *_ in loaded.values()]
     assert all(c == shared[0] for c in shared)
     assert all(row[1:3] == loaded["static"][1:3] for row in loaded.values())
 

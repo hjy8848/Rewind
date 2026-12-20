@@ -18,6 +18,7 @@ class StaircaseConfig:
     ablation_no_local_mix: bool = False
     ablation_local_mix_75_25: bool = False
     ablation_random_k: bool = False
+    commit_perfect_probe: bool = False  # also move back after a probe that every attempt solved
 
 
 class StaircaseTaskPool:
@@ -96,7 +97,7 @@ class StaircaseTaskPool:
                     stat.rollouts += len(group_rewards)
                     stat.full_successes += sum(reward >= 1.0 for reward in group_rewards)
                 state.pending_probe_k = None
-                if mean >= 0.25 and variance > 0.0:
+                if mean >= 0.25 and (variance > 0.0 or (self.cfg.commit_perfect_probe and mean >= 1.0)):
                     state.k_star = k_used
                     state.consecutive_high = 0
                     state.consecutive_low = 0

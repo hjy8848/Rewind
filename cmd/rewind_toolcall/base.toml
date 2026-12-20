@@ -34,5 +34,13 @@ max_tokens = 16000
 
 [bottleneck]
 
+[targeted]                   # only `--arm targeted` reads this; untuned starting values
+scan_start = 20
+scan_interval = 40
+scan_tasks = 32
+control_share = 0.25         # stuck tasks that get no exercises, for comparison
+slots_per_batch = 2          # of envs_per_batch
+groups_per_round = 16        # exercise groups trained before the parent is retested
+
 [budget]
 gpu_hours_total = 48         # set from the measured pilot before a real run

@@ -5,12 +5,14 @@ veRL update/receipt protocol are all inherited from `rewind_pddl`; only the task
 endpoint client, group building and the exercise assignment differ.
 """
 
+import json
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from hashlib import sha256
-import json
 
+from autoenvscaling.pool import ACTIVE, RESERVE
 from autoenvscaling.rewind.schemas import StaircaseState
+from autoenvscaling.rewind_pddl.rewind.groups import task_id_from_group
 from autoenvscaling.rewind_pddl.rewind.loop import LoopConfig, PDDLLoop
 from autoenvscaling.rewind_pddl.rewind.pool import Entry, PDDLPool
 from autoenvscaling.rewind_pddl.solver.client import Client
@@ -18,8 +20,10 @@ from autoenvscaling.trajectories.schema import Assignment
 
 from .env import ToolLibrary
 from .oracle import InvalidTask, build_task
+from .ordinary import OrdinarySynthesis, SynthesisConfig, seats_for_new
 from .rollouts import make_group
 from .solver import ToolTrajectory
+from .targeted import TargetedConfig, TargetedPractice
 
 # Experiment arm -> (LoopConfig.mode of the shared loop, whether new tasks are generated)
 ARMS = {
@@ -27,6 +31,7 @@ ARMS = {
     "b1": ("b1", True),            # k = 0 only + ordinary synthesis
     "b2": ("rewind", True),        # + REWIND start states
     "ours": ("bottleneck", True),  # + bottleneck-driven synthesis
+    "targeted": ("rewind", True),  # b2 + targeted practice (targeted.py), in place of `ours`' bottlenecks
 }
 
 
@@ -47,6 +52,21 @@ class ToolCallPool(PDDLPool):
                  extra_capacity: int = 0):
         super().__init__(capacity, library, extra_capacity=extra_capacity)
         self.table = table
+        self.targeted: dict | None = None  # targeted practice and ordinary synthesis save and
+        self.synthesis: dict | None = None  # restore their state with the pool
+        self.new_task_share = 0.0
+
+    def seats_for_new(self) -> int:
+        return seats_for_new(self)
+
+    def promote(self):
+        """Waiting tasks take open seats, except those kept for new tasks."""
+        kept = self.seats_for_new() if self.new_task_share else 0
+        for entry in self.entries.values():
+            if self.open_slots() <= kept:
+                break
+            if entry.status == RESERVE:
+                entry.status = ACTIVE
 
     def snapshot(self) -> dict:
         # The loop keeps whole trajectories; written every step for every task, they dominate the file.
@@ -63,9 +83,12 @@ class ToolCallPool(PDDLPool):
             "staircase": {tid: state.model_dump(mode="json") for tid, state in self.staircase.items()},
             "cached": {tid: [version, [asdict(t) for t in trials]]
                        for tid, (version, trials) in self.cached.items()},
+            "targeted": self.targeted,
+            "synthesis": self.synthesis,
         }
 
     def restore(self, snapshot):
+        self.targeted, self.synthesis = snapshot.get("targeted"), snapshot.get("synthesis")
         for server, path in snapshot.get("tool_modules", {}).items():
             self.data.add_server(server, path)
         self._tasks.clear()
@@ -114,10 +137,53 @@ class ToolCallLoop(PDDLLoop):
     make_group = staticmethod(make_group)
 
     def __init__(self, cfg: LoopConfig, pool, trainer, rollouts, ledger, out, *,
-                 client_factory=solver_client, generate=None):
+                 client_factory=solver_client, generate=None, targeted: TargetedConfig | None = None,
+                 synthesis: SynthesisConfig | None = None):
         if not cfg.online_calibration:
             raise ValueError("Tool-call training calibrates online")
         super().__init__(cfg, pool, trainer, rollouts, ledger, out,
                          client_factory=client_factory, generate=generate)
         if self.bottleneck is not None:
             self.bottleneck.assignment_builder = assignment_builder
+        self.targeted = self.synthesis = None
+        if targeted is not None and targeted.enabled:
+            self.targeted = TargetedPractice(targeted, self, generate.config, generate.client_factory,
+                                             holdout=generate.holdout)
+        if synthesis is not None and synthesis.try_first and generate is not None:
+            if self.bottleneck is not None:
+                raise ValueError("The bottlenecks of `ours` need the background Generator (try_first = false)")
+            self.synthesis = OrdinarySynthesis(synthesis, self, generate.config, generate.client_factory,
+                                               holdout=generate.holdout)
+            self.generate = None  # replaced
+            pool.new_task_share = synthesis.new_task_share
+
+    def save(self):
+        for name in ("targeted", "synthesis"):
+            if part := getattr(self, name):
+                setattr(self.pool, name, part.dump())
+        super().save()
+
+    async def collect(self, client, step, *, attempt: int = 0):
+        """Exercise groups first, in their reserved slots; ordinary groups fill the rest of the batch."""
+        groups = await super().collect(client, step, attempt=attempt)
+        if self.targeted is None or not groups:
+            return groups
+        practice = await self.targeted.practise(client, step)
+        limit = self.cfg.max_groups_per_batch or self.cfg.envs_per_batch
+        return practice + groups[:limit - len(practice)]
+
+    def accept(self, receipt):
+        if self.targeted is not None and receipt["step"] == self.step + 1:
+            self.targeted.credit([task_id_from_group(g) for g in receipt["group_ids"]])
+        super().accept(receipt)
+
+    async def maintain(self):
+        # The worker stops serving after the last update, so the last retests run one step earlier.
+        parts = [part for part in (self.targeted, self.synthesis) if part is not None]
+        if parts and self.step < self.cfg.total_steps:
+            handle = await self.trainer.acquire()
+            async with self.client_factory(handle.endpoint) as client:
+                for part in parts:
+                    await part.step(client)
+            self.save()
+        await super().maintain()

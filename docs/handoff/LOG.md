@@ -465,3 +465,18 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - **Run 3 Step-360**: Overall **46.00% (368/800, +14.88 pp / +119 tasks over Step-0!)** — `base 57.5% (+21.5)`, `long_ctx 35.0% (+12.0)`, `miss_func 49.0% (+14.5)`, `miss_param 42.5% (+11.5)` | **`force_terminated=11` (all-time low!)**, `inf_err=34`, `logic_err=387`.
   - With **pure RL (0 SFT)**, surpasses EnvFactory Qwen3-4B RL-only (`41.38%`, `+7.88 pp`) by **`+4.62 pp`** absolute (`+7.00 pp` relative gain), surpasses EnvFactory SFT-only (`44.25%`) by **`+1.75 pp`**, and matches EnvFactory Full SFT+RL's relative gain (`+14.88 pp` vs `+15.00 pp`).
   - All 8/8 NPUs on `npu30971` verified free.
+
+---
+
+## 2026-12-21 - Claude, rewind-phase-2-3 (new arm `targeted`)
+
+- Run 3 bottleneck findings: 64 found (half after step 270), 27 never reached authoring, 14 retested, 3 passed. 54 of the 90 sampled exercises were solved at once, and exercises were 144 of 2,880 trained groups.
+- Added `--arm targeted` (`rewind_toolcall/targeted.py`, README section, `cmd/rewind_toolcall/run4_targeted.toml`): scheduled scans, a separate diagnosis call, a Solver check before an exercise is accepted, reserved slots, parents out of training until retested, and a 25% control group. `ours` is unchanged.
+- Shared code changed: `StaircaseConfig.commit_perfect_probe` (default off, the tested behaviour), on in `run4_targeted.toml`.
+- Tests: scripted Solver and Proposer only. No model, NPU or Proposer API was used, and all `[targeted]` values are untuned.
+- Next: a short run past step 20 on the NPU host to see scan time and the share of accepted exercises, then Run 4 from step 0 in a fresh output directory.
+- `run4_targeted.toml` sets `pool_capacity = 384`. In Run 3 all 1,523 initial tasks were in play: of 987 tasks first judged too hard, 74 were ever tried from step 0 again and 16 reached 50% there. The waiting tasks enter as others retire.
+- `run4_targeted.toml` also sets `max_groups_per_batch = 12` (Run 3 threw away 931 of 3,811 usable groups) and `episode.credit_unchanged_state = false`: where the state is already right at the start, its 0.5 is paid only together with all required calls. Replaying Run 3's attempts, wrong attempts pushed above their group mean fall from 28% to about 12% (read-only tasks were inferred from the records). The default keeps the old reward, so use the same setting in every arm of a comparison.
+- Scan results now also move the start of scanned tasks that are not stuck: to the earliest start with at least 25% success.
+- `[synthesis] try_first = true` (`rewind_toolcall/ordinary.py`, on in `run4_targeted.toml`, off in `base.toml`) replaces the background Generator. In Run 3, 715 of 1,717 ordinary assignments used a parent nobody had tried, and 42% of the new tasks were too easy. Now parents must have been tried, a new task is tried 8 times before admission (too easy: rewritten at most twice), and new tasks get half of the seats retired tasks leave. It works in `b1`, `b2` and `targeted`, so run the baseline from the same file.
+- Exercises are now meant as the missing step on a cliff, so the Solver alone must solve 1 to 4 of 8 (before: 0 to 2) and, with the stuck step done, at least 6 and at least 3 more. An exercise it never solves gives RL nothing to compare. In Run 3, of 418 failing starts whose next start was also tried (160-step windows, mostly 8 attempts each), 224 were cliffs (next start >= 75%), 69 slopes, and 125 failed from the next start too. `targeted_events.jsonl` now stores the success rate of every scanned start, to measure this properly.

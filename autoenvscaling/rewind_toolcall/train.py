@@ -24,15 +24,17 @@ from .data import load_specs
 from .env import ToolLibrary
 from .holdout import Holdout
 from .loop import ARMS, ToolCallLoop, ToolCallPool, task_from_spec
+from .ordinary import SynthesisConfig
 from .proposer import Generator
 from .rollouts import Rollouts
 from .solver import EpisodeConfig
+from .targeted import TargetedConfig
 
 CONFIG = Path("cmd/rewind_toolcall/base.toml")
 
 
 def load_config(path: Path, arm: str, *, steps: int | None = None):
-    """(LoopConfig, budget, proposer settings, synthesis enabled) for one arm."""
+    """(LoopConfig, budget, proposer settings, synthesis enabled) for one arm; see also `load_targeted`."""
     with path.open("rb") as stream:
         contents = tomllib.load(stream)
     mode, synthesis = ARMS[arm]
@@ -41,11 +43,23 @@ def load_config(path: Path, arm: str, *, steps: int | None = None):
     episode = EpisodeConfig(**contents.pop("episode"))
     staircase = StaircaseConfig(**contents.pop("staircase"))
     bottleneck = BottleneckConfig(**contents.pop("bottleneck") | {"enabled": arm == "ours"})
+    contents.pop("targeted", None)
+    contents.pop("synthesis", None)
     if steps is not None:
         contents["total_steps"] = steps
     cfg = LoopConfig(mode=mode, online_calibration=True, episode=episode, staircase=staircase,
                      bottleneck=bottleneck, **contents)
     return cfg, budget, proposer, synthesis
+
+
+def load_synthesis(path: Path) -> SynthesisConfig:
+    with path.open("rb") as stream:
+        return SynthesisConfig(**tomllib.load(stream).get("synthesis", {}))
+
+
+def load_targeted(path: Path, arm: str) -> TargetedConfig:
+    with path.open("rb") as stream:
+        return TargetedConfig(**tomllib.load(stream).get("targeted", {}) | {"enabled": arm == "targeted"})
 
 
 async def train(args):
@@ -70,7 +84,8 @@ async def train(args):
     generate = (Generator(args.out, proposer, args.proposer_endpoint, holdout=holdout) if synthesis else None)
     trainer = VerlBridgeTrainer(args.bridge_dir, public_base_url=args.public_base_url)
     loop = ToolCallLoop(cfg, pool, trainer, Rollouts(args.out / "rollouts.jsonl", ledger), ledger,
-                        args.out, generate=generate)
+                        args.out, generate=generate, targeted=load_targeted(args.config, args.arm),
+                        synthesis=load_synthesis(args.config))
     entries = list(specs)
     Random(cfg.seed).shuffle(entries)  # same seed => same admission order in every arm
     await loop.run(entries, task_factory=task_from_spec)
