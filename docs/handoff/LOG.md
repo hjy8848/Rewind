@@ -450,3 +450,18 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
   - Launched native seamless resume **Step 240 → 360** (`SUPERVISOR_PID=2295253`, verified `Rewind step 241: rows=200` healthy), ETA ~07:30–08:00 CST.
 - **Next**:
   - Evaluate `global_step_360` (and optionally `global_step_300` / `global_step_320`) on official BFCL v4 (`40960` ctx) once finished; verify 8/8 NPUs free.
+
+---
+
+## 2026-12-20 13:19 — Gemini, rewind-phase-2-3 (Run 3 Step 360 hits **46.00%** on official BFCL v4 Multi-Turn, +14.88 pp / +119 tasks over Step-0 with pure RL / 0 SFT!)
+
+- **Run 3 (`npu30971:/data/zju-48/hejingyu/runs/toolcall-ours-v3-dualreward-1523/`) completed 360/360 steps cleanly**:
+  - All 18 checkpoints (`global_step_20`..`global_step_360`, 45 GB each) retained intact on disk.
+  - Zero looping bloat through Step 360 (`Steps 353–360 rows/step = 209–274`, `Step 360 = 264`).
+- **Official BFCL v4 Multi-Turn Eval (800 cases, `bfcl-eval 2026.3.23`, `--max-model-len 40960`, `bfcl-v3-step360-qwen3-4b/bfcl_summary.json`)**:
+  - **Step-0 baseline**: Overall **31.13% (249/800)** — `base 36.0%`, `long_ctx 23.0%`, `miss_func 34.5%`, `miss_param 31.0%` | `force_terminated=19`, `inf_err=44`.
+  - **Run 3 Step-120**: Overall **39.75% (318/800, +8.63 pp)** — `base 50.5%`, `long_ctx 32.5%`, `miss_func 42.5%`, `miss_param 33.5%` | `force_terminated=14`, `inf_err=29`.
+  - **Run 3 Step-240**: Overall **44.13% (353/800, +13.00 pp)** — `base 54.5%`, `long_ctx 37.0%`, `miss_func 45.5%`, `miss_param 39.5%` | `force_terminated=11`, `inf_err=28`.
+  - **Run 3 Step-360**: Overall **46.00% (368/800, +14.88 pp / +119 tasks over Step-0!)** — `base 57.5% (+21.5)`, `long_ctx 35.0% (+12.0)`, `miss_func 49.0% (+14.5)`, `miss_param 42.5% (+11.5)` | **`force_terminated=11` (all-time low!)**, `inf_err=34`, `logic_err=387`.
+  - With **pure RL (0 SFT)**, surpasses EnvFactory Qwen3-4B RL-only (`41.38%`, `+7.88 pp`) by **`+4.62 pp`** absolute (`+7.00 pp` relative gain), surpasses EnvFactory SFT-only (`44.25%`) by **`+1.75 pp`**, and matches EnvFactory Full SFT+RL's relative gain (`+14.88 pp` vs `+15.00 pp`).
+  - All 8/8 NPUs on `npu30971` verified free.
