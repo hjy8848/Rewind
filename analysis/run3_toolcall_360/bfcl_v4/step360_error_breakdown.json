@@ -1,0 +1,1778 @@
+{
+  "multi_turn_base": {
+    "accuracy": 0.575,
+    "correct": 115,
+    "total": 200,
+    "counts": {
+      "logic_err": 84,
+      "force_terminated": 1,
+      "inf_err": 0
+    },
+    "errors": [
+      {
+        "id": "multi_turn_base_0",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_2",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_3",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_4",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_5",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_6",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_8",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_9",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_10",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_12",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_15",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_16",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_base_18",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_22",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_24",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_25",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_26",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_28",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_29",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_30",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_31",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_32",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_33",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_34",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_35",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_36",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_37",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_39",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_44",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_46",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_47",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_49",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_54",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_55",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_58",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_61",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_62",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_63",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_66",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_70",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_72",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_73",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_74",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_75",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_82",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_84",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_85",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_86",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_87",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_90",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_92",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_93",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_95",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_99",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_103",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_121",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_125",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_140",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_143",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_148",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_150",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_155",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_156",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_160",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_162",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_164",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_165",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_168",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_171",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_173",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_174",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_175",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_176",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_177",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_178",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_179",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_180",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_184",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_185",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_187",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_188",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_190",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_195",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_196",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_base_197",
+        "kind": "logic_err"
+      }
+    ]
+  },
+  "multi_turn_long_context": {
+    "accuracy": 0.35,
+    "correct": 70,
+    "total": 200,
+    "counts": {
+      "logic_err": 95,
+      "force_terminated": 2,
+      "inf_err": 33
+    },
+    "errors": [
+      {
+        "id": "multi_turn_long_context_0",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_2",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_3",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_4",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_5",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_long_context_6",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_9",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_10",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_11",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_15",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_16",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_17",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_18",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_19",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_22",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_24",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_25",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_26",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_27",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_28",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_29",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_30",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_31",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_32",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_33",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_34",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_36",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_37",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_38",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_40",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_41",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_42",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_43",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_44",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_46",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_47",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_49",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_54",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_55",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_58",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_61",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_62",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_63",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_66",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_70",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_72",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_73",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_75",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_78",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_82",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_84",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_85",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_86",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_87",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_92",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_93",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_95",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_98",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_99",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_100",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_101",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_103",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_104",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_105",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_107",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_108",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_109",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_110",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_112",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_113",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_114",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_116",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_117",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_118",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_119",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_121",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_124",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_125",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_126",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_127",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_128",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_129",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_131",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_132",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_133",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_134",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_135",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_137",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_138",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_140",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_141",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_142",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_143",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_144",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_145",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_146",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_149",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_long_context_152",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_154",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_155",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_156",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_159",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_160",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_162",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_164",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_165",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_168",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_170",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_171",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_172",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_173",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_174",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_175",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_177",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_178",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_179",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_180",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_181",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_184",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_185",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_187",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_188",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_189",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_190",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_193",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_long_context_195",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_196",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_197",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_198",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_long_context_199",
+        "kind": "logic_err"
+      }
+    ]
+  },
+  "multi_turn_miss_func": {
+    "accuracy": 0.49,
+    "correct": 98,
+    "total": 200,
+    "counts": {
+      "logic_err": 95,
+      "force_terminated": 6,
+      "inf_err": 1
+    },
+    "errors": [
+      {
+        "id": "multi_turn_miss_func_0",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_miss_func_1",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_2",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_miss_func_4",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_5",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_miss_func_6",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_8",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_9",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_10",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_11",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_12",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_13",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_miss_func_15",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_16",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_18",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_19",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_20",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_24",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_miss_func_26",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_28",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_29",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_30",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_31",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_32",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_33",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_34",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_36",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_37",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_42",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_44",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_46",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_miss_func_47",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_48",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_49",
+        "kind": "inf_err"
+      },
+      {
+        "id": "multi_turn_miss_func_54",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_55",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_58",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_61",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_62",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_63",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_64",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_66",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_70",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_72",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_73",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_74",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_75",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_84",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_85",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_88",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_90",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_92",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_93",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_94",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_95",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_98",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_99",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_103",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_105",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_109",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_115",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_120",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_121",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_125",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_129",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_133",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_140",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_143",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_147",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_148",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_151",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_152",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_155",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_156",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_157",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_158",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_159",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_160",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_162",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_164",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_165",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_166",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_167",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_168",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_171",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_172",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_173",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_174",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_175",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_177",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_178",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_179",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_180",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_181",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_182",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_184",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_185",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_187",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_188",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_190",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_196",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_func_197",
+        "kind": "logic_err"
+      }
+    ]
+  },
+  "multi_turn_miss_param": {
+    "accuracy": 0.425,
+    "correct": 85,
+    "total": 200,
+    "counts": {
+      "logic_err": 113,
+      "force_terminated": 2,
+      "inf_err": 0
+    },
+    "errors": [
+      {
+        "id": "multi_turn_miss_param_0",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_1",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_2",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_3",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_4",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_5",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_6",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_8",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_9",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_miss_param_10",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_12",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_15",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_16",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_17",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_18",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_19",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_21",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_22",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_23",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_25",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_28",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_29",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_30",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_33",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_34",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_36",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_37",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_38",
+        "kind": "force_terminated"
+      },
+      {
+        "id": "multi_turn_miss_param_40",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_42",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_44",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_45",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_46",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_47",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_48",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_49",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_52",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_53",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_54",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_56",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_58",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_61",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_62",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_63",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_65",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_66",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_68",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_69",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_70",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_72",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_75",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_76",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_79",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_80",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_81",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_82",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_83",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_84",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_85",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_86",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_88",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_89",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_90",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_92",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_93",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_95",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_98",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_99",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_106",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_108",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_109",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_113",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_121",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_126",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_128",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_130",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_131",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_132",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_140",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_143",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_147",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_148",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_149",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_150",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_152",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_155",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_156",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_158",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_159",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_160",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_161",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_162",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_167",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_168",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_169",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_170",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_171",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_172",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_173",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_174",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_175",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_177",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_178",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_179",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_180",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_182",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_184",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_185",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_187",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_188",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_190",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_194",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_196",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_197",
+        "kind": "logic_err"
+      },
+      {
+        "id": "multi_turn_miss_param_198",
+        "kind": "logic_err"
+      }
+    ]
+  }
+}

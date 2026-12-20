@@ -1,0 +1,40 @@
+seed = 0
+pool_capacity = 1523
+total_steps = 360
+envs_per_batch = 8
+group_size = 8
+max_envs_tried = 24
+generation_interval = 16
+review_interval = 16
+stale_groups = 6
+parallel_collect = true
+adaptive_wave = true
+
+[episode]
+budget_factor = 2.0
+min_turns = 4
+max_turns = 20
+max_calls_per_turn = 8
+max_tokens_per_turn = 4096
+temperature = 1.0
+thinking = true
+
+[proposer]
+model = "DeepSeek-V4.1-Flash"
+max_revisions = 2
+min_calls = 2
+max_calls = 12
+min_dependent = 1
+allow_new_tools = false
+max_tokens = 16000
+
+[staircase]
+
+[bottleneck]
+max_probe_success_rate = 0.25
+min_capability_gap = 0.50
+prioritize_candidates = true
+priority_slots_per_batch = 2
+
+[budget]
+gpu_hours_total = 1000

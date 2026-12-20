@@ -1,0 +1,7 @@
+{
+  "arm": "ours",
+  "pool_tasks": 1523,
+  "holdout_checked": true,
+  "seed": 0,
+  "steps": 360
+}
