@@ -1,0 +1,27 @@
+{
+  "BFCL_v4_multi_turn_base": {
+    "accuracy": 0.235,
+    "correct_count": 47,
+    "total_count": 200
+  },
+  "BFCL_v4_multi_turn_long_context": {
+    "accuracy": 0.12,
+    "correct_count": 24,
+    "total_count": 200
+  },
+  "BFCL_v4_multi_turn_miss_func": {
+    "accuracy": 0.13,
+    "correct_count": 26,
+    "total_count": 200
+  },
+  "BFCL_v4_multi_turn_miss_param": {
+    "accuracy": 0.155,
+    "correct_count": 31,
+    "total_count": 200
+  },
+  "overall": {
+    "correct_count": 128,
+    "total_count": 800,
+    "accuracy": 0.16
+  }
+}
