@@ -1,0 +1,53 @@
+# Run 3 (analysis/run3_toolcall_360/base.toml) with its bottlenecks replaced by targeted practice
+# and fewer tasks in play at once.
+seed = 0
+pool_capacity = 384          # tasks in play at once; the other initial tasks wait in reserve (Run 3: all 1,523)
+total_steps = 360
+envs_per_batch = 8
+group_size = 8
+max_envs_tried = 24
+max_groups_per_batch = 12    # usable groups trained per step (Run 3: 8, which threw away 24% of them)
+generation_interval = 16
+review_interval = 16
+stale_groups = 6
+parallel_collect = true
+adaptive_wave = true
+
+[episode]
+budget_factor = 2.0
+min_turns = 4
+max_turns = 20
+max_calls_per_turn = 8
+max_tokens_per_turn = 4096
+temperature = 1.0
+thinking = true
+credit_unchanged_state = false  # a task that only looks things up earns nothing for an untouched state
+
+[proposer]
+model = "DeepSeek-V4.1-Flash"
+max_revisions = 2
+min_calls = 2
+max_calls = 12
+min_dependent = 1
+allow_new_tools = false
+max_tokens = 16000
+
+[synthesis]                  # ordinary new tasks, as in AutoEnvScaling
+try_first = true             # only tried parents, and a new task is tried 8 times before it is admitted
+new_task_share = 0.5         # of the seats left by retired tasks; waiting initial tasks take the rest
+
+[staircase]
+commit_perfect_probe = true  # 8/8 from an earlier start moves the start there
+
+[bottleneck]
+
+[targeted]                   # only `--arm targeted` reads this; untuned starting values
+scan_start = 20
+scan_interval = 10
+scan_tasks = 8
+control_share = 0.25         # stuck tasks that get no exercises, for comparison
+slots_per_batch = 4          # of envs_per_batch
+groups_per_round = 16        # exercise groups trained before the parent is retested
+
+[budget]
+gpu_hours_total = 1000

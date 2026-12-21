@@ -1,0 +1,42 @@
+{
+  "step": 233,
+  "status": {
+    "task_issue": 2,
+    "cause_unknown": 30,
+    "diagnosis_failed": 4,
+    "failed": 6,
+    "practising": 3
+  },
+  "hints": {
+    "tried": 77,
+    "helped": 9
+  },
+  "treated": {
+    "tasks": 7,
+    "retested": 5,
+    "before": 0.1,
+    "first_retest": 0.05,
+    "steps_since_found": 19,
+    "passed_first": 0,
+    "passed_later": 0,
+    "groups_trained": 43
+  },
+  "control": {
+    "tasks": 2,
+    "retested": 2,
+    "before": 0.1875,
+    "first_retest": 0.125,
+    "steps_since_found": 32.0,
+    "passed_first": 0,
+    "passed_later": 0,
+    "groups_trained": 0
+  },
+  "exercises": {
+    "accepted": 9,
+    "rejected": {
+      "too hard": 27,
+      "wrong difficulty": 6,
+      "too easy": 10
+    }
+  }
+}

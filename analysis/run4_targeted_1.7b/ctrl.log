@@ -1,0 +1,16 @@
+/data/zju-48/hejingyu/envs/verl-cann85-py312/lib/python3.12/site-packages/pydantic/main.py:520: UserWarning: Pydantic serializer warnings:
+  PydanticSerializationUnexpectedValue(Expected `str` - serialized value may not be as expected [field_name='completed', input_value=True, input_type=bool])
+  return self.__pydantic_serializer__.to_python(
+[ordinary] ordinary-80-16: ConnectionError('The Proposer endpoint failed for ordinary-80-16:0')
+[ordinary] ordinary-144-5: ConnectionError('The Proposer endpoint failed for ordinary-144-5:2')
+[ordinary] ordinary-160-4: ConnectionError('The Proposer endpoint failed for ordinary-160-4:0')
+[ordinary] ordinary-160-6: ConnectionError('The Proposer endpoint failed for ordinary-160-6:0')
+[ordinary] ordinary-176-3: ConnectionError('The Proposer endpoint failed for ordinary-176-3:0')
+[ordinary] ordinary-176-7: ConnectionError('The Proposer endpoint failed for ordinary-176-7:0')
+[ordinary] ordinary-176-8: ConnectionError('The Proposer endpoint failed for ordinary-176-8:0')
+[ordinary] ordinary-176-9: ConnectionError('The Proposer endpoint failed for ordinary-176-9:0')
+[targeted] stuck-envfactory/135-0: ConnectionError('The Proposer endpoint failed for stuck-envfactory/135-0:diagnosis:0')
+[targeted] stuck-envfactory/2075-0: ConnectionError('The Proposer endpoint failed for stuck-envfactory/2075-0:diagnosis:0')
+[targeted] stuck-envfactory/2075-0: ConnectionError('The Proposer endpoint failed for stuck-envfactory/2075-0:diagnosis:1')
+[ordinary] ordinary-224-3: ConnectionError('The Proposer endpoint failed for ordinary-224-3:0')
+[ordinary] ordinary-224-4: ConnectionError('The Proposer endpoint failed for ordinary-224-4:0')
