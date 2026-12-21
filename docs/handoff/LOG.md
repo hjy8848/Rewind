@@ -494,3 +494,8 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 - Scans: every 10 steps 8 tasks instead of every 40 steps 32. The cost is the same, stuck tasks are found earlier and arrive evenly.
 - Exercise checks, reminder tests, practised retests and the trials of ordinary new tasks now run side by side. They ran one after the other, and training waited for each.
 - Tests use a scripted Solver and Proposer. Nothing here has run with a real model.
+
+## 2026-12-21 - Claude, rewind-phase-2-3 (new tasks pass the pool audit)
+
+- Run 4 (1.7B) showed defective tasks among stuck ones: of 21 generated stuck tasks, about 4 needed values the agent cannot know or steps nobody asked for. The initial pool was cleaned with `analysis/run4_targeted_1.7b/audit_pool.py` (1,122 kept), so Run 5 should use `pool_min2_clean.jsonl`.
+- `[proposer] audit = true` (new `audit.py`, on in `run4_targeted.toml`) runs that same prompt and model at temperature 0 on every new ordinary task and exercise, before it is tried. The prompt also gets the results of the reference calls: the pool audit lacked them and dropped tasks whose IDs come from an earlier call (envfactory/2075). A test keeps the prompt identical to the pool audit's apart from that section. Rejections count as a revision with reason `audit: <defect>: <reason>`. Unreadable replies keep the task, as in the pool audit.

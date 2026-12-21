@@ -31,6 +31,7 @@ max_calls = 12
 min_dependent = 1
 allow_new_tools = false
 max_tokens = 16000
+audit = true                 # new tasks pass the pool audit (audit.py) before they are tried
 
 [synthesis]                  # ordinary new tasks, as in AutoEnvScaling
 try_first = true             # only tried parents, and a new task is tried 8 times before it is admitted

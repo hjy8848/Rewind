@@ -33,7 +33,8 @@ from .oracle import InvalidTask, build_task
 
 _BLOCK = re.compile(r"<task>((?:(?!<task>).)*?)</task>", re.DOTALL)
 DEFAULTS = {"model": "", "max_revisions": 2, "min_calls": 4, "max_calls": 12, "min_dependent": 1,
-            "allow_new_tools": False, "max_tokens": 16000, "check_timeout_s": 60}
+            "allow_new_tools": False, "max_tokens": 16000, "check_timeout_s": 60,
+            "audit": False}  # audit.py: the pool audit for every new task of `ordinary.py` and `targeted.py`
 
 FORMAT = """Reply with EXACTLY ONE <task>...</task> block holding one JSON object:
 {"servers": ["Name"], "instruction": "the user's request",

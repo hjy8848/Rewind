@@ -191,3 +191,33 @@ def test_a_malformed_task_is_sent_back_and_does_not_stop_the_job(change):
     body = {"servers": data["servers"], "instruction": "x", "initial_state": data["initial"], "calls": data["calls"]}
     with pytest.raises(Rejected):
         parse_proposal("<task>" + json.dumps(body | change) + "</task>")
+
+
+def test_the_audit_is_the_pool_audit_plus_the_results():
+    from autoenvscaling.rewind_toolcall.audit import PROMPT, audit_prompt, parse_audit
+    script = Path("analysis/run4_targeted_1.7b/audit_pool.py").read_text(encoding="utf-8")
+    pool_prompt = script.split('PROMPT = """', 1)[1].split('"""', 1)[0]
+    added = PROMPT.split("What each reference call returns")[1].split("CRITICAL CONTEXT")[0]
+    assert PROMPT.replace("What each reference call returns" + added, "") == pool_prompt
+    task = build_task(library(), spec(1))
+    text = audit_prompt(task)
+    assert all(result[:50] in text for result in task.results) and task.instruction[-1]["content"].strip() in text
+    assert parse_audit('<think>x</think>{"verdict": "drop", "defect": "brittle_query", "reason": "r"}')["verdict"] == "drop"
+    for junk in ("", "no json", "[1]", '{"verdict": "maybe"}'):
+        assert parse_audit(junk)["verdict"] == "keep"
+
+
+@pytest.mark.parametrize("verdict", ["keep", "drop"])
+async def test_new_tasks_pass_the_audit_before_they_are_tried(tmp_path, verdict):
+    proposer = Proposer(verdict=verdict)
+    loop, specs = make(tmp_path, steps=12, proposer=proposer)
+    loop.synthesis.config["audit"] = True
+    await run(loop, specs)
+    assert sum(p.startswith("You are auditing") for p in proposer.prompts)
+    tries = [r for r in read(tmp_path / "rollouts.jsonl") if r["scope"].startswith("try-")]
+    rows = read(tmp_path / "generated_task_audit.jsonl")
+    if verdict == "keep":
+        assert generated(loop) and tries
+    else:
+        assert not generated(loop) and not tries
+        assert rows and all(r["failure"] == "audit: unrequested_step: R" and r["task_id"] for r in rows)

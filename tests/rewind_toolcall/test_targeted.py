@@ -37,14 +37,17 @@ FAST = TargetedConfig(enabled=True, scan_start=3, scan_interval=4, control_share
 class Proposer:
     """Answers each kind of prompt; the first `down` requests fail."""
 
-    def __init__(self, diagnosis=DIAGNOSIS, down=0):
-        self.diagnosis, self.down, self.prompts = diagnosis, down, []
+    def __init__(self, diagnosis=DIAGNOSIS, down=0, verdict="keep"):
+        self.diagnosis, self.down, self.verdict, self.prompts = diagnosis, down, verdict, []
 
     async def complete(self, messages, *, max_tokens, temperature, seed):
         prompt = messages[0]["content"]
         self.prompts.append(prompt)
         if len(self.prompts) <= self.down:
             raise RuntimeError("endpoint down")
+        if prompt.startswith("You are auditing"):
+            return Completion(json.dumps({"verdict": self.verdict, "defect": "unrequested_step", "reason": "R"}),
+                              10, 10)
         if "<diagnosis>" in prompt:
             return Completion(f"<diagnosis>{json.dumps(self.diagnosis)}</diagnosis>", 10, 10)
         data = spec(len(self.prompts) + 10, title=f"Guide {len(self.prompts)} {seed}")
@@ -394,3 +397,13 @@ async def test_untouched_state_earns_credit_only_in_the_old_reward(credit, parti
     change = build_task(library(), spec(1))  # reserves a book and adds a note
     assert await reward(change, change.calls[2:]) == 0.5  # the right change without every look-up
     assert await reward(change, change.calls[:1]) == 0.0
+
+
+async def test_audited_exercises_are_sent_back_before_anyone_tries_them(tmp_path):
+    loop, specs = make(tmp_path, steps=16, proposer=Proposer(verdict="drop"))
+    loop.targeted.config["audit"] = True
+    await run(loop, specs)
+    rejected = events(tmp_path, "exercise_rejected")
+    assert rejected and all(r["reason"] == "audit: unrequested_step: R" for r in rejected)
+    assert not events(tmp_path, "exercise_checked")
+    assert not [r for r in read(tmp_path / "rollouts.jsonl") if r["scope"].startswith("check")]

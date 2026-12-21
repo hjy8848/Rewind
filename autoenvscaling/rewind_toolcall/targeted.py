@@ -37,6 +37,7 @@ from autoenvscaling.rewind.runtime import append_jsonl
 from autoenvscaling.rewind_pddl.runtime import seed_for
 from autoenvscaling.trajectories.schema import Assignment
 
+from .audit import audit, audit_reason
 from .oracle import build_task
 from .ordinary import ask
 from .proposer import (
@@ -371,7 +372,13 @@ class TargetedPractice:
                 def parse(text):
                     return self.read_exercise(text, record, parent, sample, number)
                 prompt = author_prompt(parent, record, tried, self.config, self.cfg, self.loop.cfg.group_size)
-                spec = await self.ask(client, prompt, f"{record.id}:exercise:{sample}:{number}", parse)
+                key = f"{record.id}:exercise:{sample}:{number}"
+                spec = await self.ask(client, prompt, key, parse)
+                if spec and self.config.get("audit"):
+                    result = await audit(self.loop, self.calls, client, build_task(self.loop.pool.data, spec["spec"]),
+                                         key)
+                    if result["verdict"] == "drop":
+                        return sample, {"sample": sample, "audit": result}
                 return sample, spec and {"sample": sample, **spec}
             results = await asyncio.gather(*(one(s) for s in self.missing(record)), return_exceptions=True)
         for result in results:
@@ -415,6 +422,8 @@ class TargetedPractice:
                 for sample, candidate in result:
                     if candidate is None:
                         self.reject(record, sample, "no valid task after three replies")
+                    elif "audit" in candidate:
+                        self.reject(record, sample, audit_reason(candidate["audit"]))
                     else:
                         record.candidates.append(candidate)
 

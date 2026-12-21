@@ -102,6 +102,9 @@ so the last retests run one step before the end.
 For `b1`, `b2` and `targeted`; the code is `ordinary.py`. `ours` needs the old background Generator.
 
 - Parents are tasks the Solver has already tried. The Proposer sees the success rate and failed attempts.
+- With `[proposer] audit = true`, a new task first passes the pool audit (`audit.py`: the prompt of
+  `analysis/run4_targeted_1.7b/audit_pool.py`, plus what each reference call returns). A dropped task goes
+  back to the Proposer with the defect, before anyone tries it. Exercises of `targeted` pass the same audit.
 - A new task is tried 8 times from step 0. Above 75% it goes back as too easy, at most twice. Below 25% it
   is kept and starts in the middle (`b1` has no later starts and sends it back).
 - New tasks get half of the seats that retired tasks leave, and waiting initial tasks the rest.

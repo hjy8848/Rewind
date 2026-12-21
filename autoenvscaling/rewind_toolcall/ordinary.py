@@ -3,9 +3,10 @@ admitting it.
 
 The background Generator drew parents the Solver had never tried and admitted every valid task. Here
 1. a parent must have been tried, and the Proposer sees its success rate and failed attempts;
-2. a new task is tried `group_size` times from step 0. Above 75% it goes back to the Proposer as too easy.
+2. with `[proposer] audit = true`, a new task first passes the pool audit (audit.py), and is otherwise sent back;
+3. a new task is tried `group_size` times from step 0. Above 75% it goes back to the Proposer as too easy.
    Below 25% it is kept and gets a later start, like any hard task under REWIND (too hard under b1);
-3. new tasks get their own share of the seats that retiring tasks leave (ToolCallPool.promote).
+4. new tasks get their own share of the seats that retiring tasks leave (ToolCallPool.promote).
 """
 
 import asyncio
@@ -21,6 +22,7 @@ from autoenvscaling.rewind_pddl.rewind.calibrate import Calibration
 from autoenvscaling.rewind_pddl.runtime import seed_for
 from autoenvscaling.trajectories.schema import Assignment
 
+from .audit import audit, audit_reason
 from .oracle import build_task
 from .proposer import (
     DEFAULTS,
@@ -144,15 +146,22 @@ class OrdinarySynthesis:
             with self.loop.ledger.measure("validate"):
                 return validate(parse_proposal(text), task_id=task_id, parent=parent, pool=self.loop.pool,
                                 assignment=assignment, config=self.config, out=self.loop.out,
-                                holdout=self.holdout).spec()
+                                holdout=self.holdout)
+        key = f"{proposal.id}:{number}"
         async with self.gate, self.client_factory() as client:
-            return await ask(self.loop, self.calls, self.config, client, prompt, f"{proposal.id}:{number}", parse)
+            task = await ask(self.loop, self.calls, self.config, client, prompt, key, parse)
+            if task is None or not self.config.get("audit"):
+                return task and task.spec()
+            result = await audit(self.loop, self.calls, client, task, key)
+            return task.spec() if result["verdict"] == "keep" else {"audit": result, "task_id": task.task_id}
 
     def finish(self, proposal: Proposal, job: asyncio.Task) -> None:
         if job.exception():  # asked again in this same step
             print(f"[ordinary] {proposal.id}: {job.exception()!r}", flush=True)
         elif job.result() is None:
             self.reject(proposal, "no valid task after three replies")
+        elif "audit" in job.result():
+            self.reject(proposal, audit_reason(job.result()["audit"]), task_id=job.result()["task_id"])
         else:
             proposal.spec = job.result()
 
