@@ -499,3 +499,13 @@ Append-only log. Add a new entry at the bottom before every `git push`. **No sec
 
 - Run 4 (1.7B) showed defective tasks among stuck ones: of 21 generated stuck tasks, about 4 needed values the agent cannot know or steps nobody asked for. The initial pool was cleaned with `analysis/run4_targeted_1.7b/audit_pool.py` (1,122 kept), so Run 5 should use `pool_min2_clean.jsonl`.
 - `[proposer] audit = true` (new `audit.py`, on in `run4_targeted.toml`) runs that same prompt and model at temperature 0 on every new ordinary task and exercise, before it is tried. The prompt also gets the results of the reference calls: the pool audit lacked them and dropped tasks whose IDs come from an earlier call (envfactory/2075). A test keeps the prompt identical to the pool audit's apart from that section. Rejections count as a revision with reason `audit: <defect>: <reason>`. Unreadable replies keep the task, as in the pool audit.
+
+---
+
+## 2026-12-22 - Antigravity, rewind-phase-2-3 (Run 5 `Qwen3-4B` clean-pool + `targeted` + `audit=true` @ Step 210 & BFCL v4 Step-200)
+
+- **Run 5 (`toolcall-targeted-v5-clean-qwen3-4b`, `Qwen3-4B`, `pool_min2_clean.jsonl` 1,122 tasks, `audit=true`, `slots_per_batch=4`)**: stopped at Step 210 / 360 (`41,093` rollouts, `2,359` training groups @ `11.23`/step: `k>0` `36.3%`, `ordinary_gen` `31.8%`, `targeted_ex` `15.6%`).
+- **Targeted Practice (19 scans, 61 cliffs)**: `hints` `25/74 (33.8%)` helped, `36` exercises accepted (`369` groups trained). All queued tasks finished retest: **Treated (`19`)** `8.2% -> 14.5% (+6.3 pp)`, `3/19 (15.8%)` passed (`2` first-round, `1` second-round; none passed after Step 127); **Control (`6`)** `4.2% -> 6.3% (+2.1 pp)`, `0/6` passed.
+- **Pre-trial Audit**: `ordinary` `419 keep / 21 drop` (`4.8%`), `targeted` `109 keep / 4 drop` (`3.5%`).
+- **Official BFCL v4 Multi-Turn (800 tasks, `--max-model-len 40960`) on `global_step_200`**: **`44.13%` (353/800, +13.00 pp vs Step-0 `31.13%`)**, tying Run 3 Step-240 (`44.13%`, 353/800) overall with a sharp split: **`base 57.0%` (+2.5 vs R3-S240), `long_context 40.0%` (+3.0 vs R3-S240, +5.0 vs R3-S360)**, while **`miss_func 43.5%` (-2.0), `miss_param 36.0%` (-3.5)** lagged (aligning with elevated training `extra_calls = 0.71` vs Run 3 `0.39-0.41`).
+- Archived telemetry, per-step train summary (`rollouts_train_by_step.jsonl`), `stuck_task_specs.json`, and BFCL summary in `analysis/run5_targeted_4b/`.

@@ -1,0 +1,745 @@
+{"step": 1, "task_id": "envfactory/1740", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 1, "task_id": "envfactory/2277", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 1, "task_id": "envfactory/1614", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 1, "task_id": "envfactory/1173", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 1, "task_id": "envfactory/1329", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 1, "task_id": "envfactory/1720", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 1, "task_id": "envfactory/3071", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 1, "task_id": "envfactory/1137", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 1, "task_id": "envfactory/1919", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 1, "task_id": "envfactory/3005", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 1, "task_id": "envfactory/33", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 1, "task_id": "envfactory/69", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 1, "task_id": "envfactory/1135", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 1, "task_id": "envfactory/2054", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 1, "task_id": "envfactory/801", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 1, "task_id": "envfactory/858", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 1, "task_id": "envfactory/2592", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 1, "task_id": "envfactory/1095", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 1, "task_id": "envfactory/1152", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 1, "task_id": "envfactory/462", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 1, "task_id": "envfactory/92", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 1, "task_id": "envfactory/3023", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 1, "task_id": "envfactory/87", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/2177", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 2, "task_id": "envfactory/2665", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/1943", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 2, "task_id": "envfactory/1596", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 2, "task_id": "envfactory/1652", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 2, "task_id": "envfactory/1591", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 2, "task_id": "envfactory/1072", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/259", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 2, "task_id": "envfactory/961", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 2, "task_id": "envfactory/2330", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 2, "task_id": "envfactory/63", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/2752", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 2, "task_id": "envfactory/1168", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/1165", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 2, "task_id": "envfactory/1589", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 2, "task_id": "envfactory/2901", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/2964", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 2, "task_id": "envfactory/1533", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 2, "task_id": "envfactory/2459", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/600", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/1262", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/2974", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 2, "task_id": "envfactory/946", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 2, "task_id": "envfactory/670", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 3, "task_id": "envfactory/2959", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/583", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 3, "task_id": "envfactory/1487", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 3, "task_id": "envfactory/701", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/1855", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 3, "task_id": "envfactory/3034", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 3, "task_id": "envfactory/2282", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/216", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/2713", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/2701", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/324", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 3, "task_id": "envfactory/2966", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/1594", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/435", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 3, "task_id": "envfactory/681", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 3, "task_id": "envfactory/2213", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/1917", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/302", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 3, "task_id": "envfactory/283", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/1109", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 3, "task_id": "envfactory/1102", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 3, "task_id": "envfactory/1448", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 4, "task_id": "envfactory/534", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 4, "task_id": "envfactory/2063", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 4, "task_id": "envfactory/851", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 4, "task_id": "envfactory/1999", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 4, "task_id": "envfactory/775", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 4, "task_id": "envfactory/1501", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 4, "task_id": "envfactory/2183", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 4, "task_id": "envfactory/1471", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 4, "task_id": "envfactory/862", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 4, "task_id": "envfactory/3032", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 4, "task_id": "envfactory/2275", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 4, "task_id": "envfactory/710", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 4, "task_id": "envfactory/1567", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 4, "task_id": "envfactory/2055", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 4, "task_id": "envfactory/2042", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 4, "task_id": "envfactory/630", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 4, "task_id": "envfactory/407", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 4, "task_id": "envfactory/1056", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/905", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/925", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 5, "task_id": "envfactory/766", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 5, "task_id": "envfactory/1764", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/3055", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/587", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/2317", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 5, "task_id": "envfactory/1832", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/394", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/448", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 5, "task_id": "envfactory/2626", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 5, "task_id": "envfactory/1861", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 5, "task_id": "envfactory/1998", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 5, "task_id": "envfactory/960", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 5, "task_id": "envfactory/955", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 5, "task_id": "envfactory/1087", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/2578", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 5, "task_id": "envfactory/2687", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/1438", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 5, "task_id": "envfactory/120", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 5, "task_id": "envfactory/684", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 6, "task_id": "envfactory/2439", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/363", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 6, "task_id": "envfactory/2815", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 6, "task_id": "envfactory/1850", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 6, "task_id": "envfactory/1605", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/2976", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 6, "task_id": "envfactory/3041", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/2459", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 6, "task_id": "envfactory/883", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/775", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 6, "task_id": "envfactory/1868", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 6, "task_id": "envfactory/1114", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 6, "task_id": "envfactory/793", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/1053", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 6, "task_id": "envfactory/2872", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/1504", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/1692", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/2208", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 6, "task_id": "envfactory/2017", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/759", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 6, "task_id": "envfactory/283", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 7, "task_id": "envfactory/2625", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 7, "task_id": "envfactory/1763", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 7, "task_id": "envfactory/1060", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 7, "task_id": "envfactory/2721", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 7, "task_id": "envfactory/1537", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 7, "task_id": "envfactory/953", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 7, "task_id": "envfactory/671", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 7, "task_id": "envfactory/460", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 7, "task_id": "envfactory/2250", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 7, "task_id": "envfactory/1766", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 7, "task_id": "envfactory/451", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 7, "task_id": "envfactory/2680", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 7, "task_id": "envfactory/870", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 7, "task_id": "envfactory/134", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 7, "task_id": "envfactory/2167", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 7, "task_id": "envfactory/1975", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 7, "task_id": "envfactory/2659", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 7, "task_id": "envfactory/107", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 8, "task_id": "envfactory/2926", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 8, "task_id": "envfactory/2844", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 8, "task_id": "envfactory/2565", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 8, "task_id": "envfactory/2495", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 8, "task_id": "envfactory/1210", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 8, "task_id": "envfactory/1441", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 8, "task_id": "envfactory/811", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 8, "task_id": "envfactory/964", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 8, "task_id": "envfactory/2597", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 8, "task_id": "envfactory/26", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 8, "task_id": "envfactory/220", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 8, "task_id": "envfactory/2814", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 8, "task_id": "envfactory/971", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 8, "task_id": "envfactory/1541", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 8, "task_id": "envfactory/521", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 8, "task_id": "envfactory/3030", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 8, "task_id": "envfactory/375", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 9, "task_id": "envfactory/2261", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 9, "task_id": "envfactory/592", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 9, "task_id": "envfactory/69", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 9, "task_id": "envfactory/2863", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 9, "task_id": "envfactory/773", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 9, "task_id": "envfactory/694", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 9, "task_id": "envfactory/2794", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 9, "task_id": "envfactory/2662", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 9, "task_id": "envfactory/1711", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 9, "task_id": "envfactory/462", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 9, "task_id": "envfactory/1059", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 9, "task_id": "envfactory/1603", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 9, "task_id": "envfactory/630", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 9, "task_id": "envfactory/2134", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 9, "task_id": "envfactory/2013", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 9, "task_id": "envfactory/762", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 9, "task_id": "envfactory/335", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 9, "task_id": "envfactory/637", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 10, "task_id": "envfactory/2014", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 10, "task_id": "envfactory/2691", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 10, "task_id": "envfactory/1769", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 10, "task_id": "envfactory/925", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 10, "task_id": "envfactory/2237", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 10, "task_id": "envfactory/2219", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 10, "task_id": "envfactory/2496", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 10, "task_id": "envfactory/2952", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 10, "task_id": "envfactory/2100", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 10, "task_id": "envfactory/692", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 10, "task_id": "envfactory/667", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 10, "task_id": "envfactory/2586", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 10, "task_id": "envfactory/2558", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 10, "task_id": "envfactory/1703", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 10, "task_id": "envfactory/2423", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 10, "task_id": "envfactory/832", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 10, "task_id": "envfactory/2089", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 10, "task_id": "envfactory/74", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 11, "task_id": "envfactory/2135", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 11, "task_id": "envfactory/213", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 11, "task_id": "envfactory/12", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 11, "task_id": "envfactory/2980", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 11, "task_id": "envfactory/322", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 11, "task_id": "envfactory/2837", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 11, "task_id": "envfactory/1419", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 11, "task_id": "envfactory/488", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 11, "task_id": "envfactory/902", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 11, "task_id": "envfactory/778", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 11, "task_id": "envfactory/2450", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 11, "task_id": "envfactory/960", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 11, "task_id": "envfactory/779", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 11, "task_id": "envfactory/694", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 11, "task_id": "envfactory/614", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 12, "task_id": "envfactory/1148", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 12, "task_id": "envfactory/2028", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 12, "task_id": "envfactory/2940", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 12, "task_id": "envfactory/2396", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 12, "task_id": "envfactory/2031", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 12, "task_id": "envfactory/761", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 12, "task_id": "envfactory/838", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 12, "task_id": "envfactory/2353", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 12, "task_id": "envfactory/1276", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 12, "task_id": "envfactory/2564", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 12, "task_id": "envfactory/1072", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 13, "task_id": "envfactory/514", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 13, "task_id": "envfactory/1319", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 13, "task_id": "envfactory/2099", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 13, "task_id": "envfactory/942", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 13, "task_id": "envfactory/914", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 13, "task_id": "envfactory/1641", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 13, "task_id": "envfactory/1264", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 13, "task_id": "envfactory/1239", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 13, "task_id": "envfactory/1357", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 13, "task_id": "envfactory/1115", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 13, "task_id": "envfactory/577", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 13, "task_id": "envfactory/1975", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 13, "task_id": "envfactory/2622", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 13, "task_id": "envfactory/2817", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 13, "task_id": "envfactory/1089", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 13, "task_id": "envfactory/964", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 13, "task_id": "envfactory/1861", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 13, "task_id": "envfactory/427", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 13, "task_id": "envfactory/1084", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 14, "task_id": "envfactory/2872", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 14, "task_id": "envfactory/807", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 14, "task_id": "envfactory/725", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 14, "task_id": "envfactory/864", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 14, "task_id": "envfactory/877", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 14, "task_id": "envfactory/1164", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 14, "task_id": "envfactory/1377", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 14, "task_id": "envfactory/2586", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 14, "task_id": "envfactory/1951", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 14, "task_id": "envfactory/2713", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 14, "task_id": "envfactory/159", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 14, "task_id": "envfactory/323", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 14, "task_id": "envfactory/448", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 14, "task_id": "envfactory/682", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 14, "task_id": "envfactory/2280", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 14, "task_id": "envfactory/1802", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 15, "task_id": "envfactory/438", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 15, "task_id": "envfactory/2310", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 15, "task_id": "envfactory/762", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 15, "task_id": "envfactory/1200", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 15, "task_id": "envfactory/581", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 15, "task_id": "envfactory/2858", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 15, "task_id": "envfactory/783", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 15, "task_id": "envfactory/551", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 15, "task_id": "envfactory/1016", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 15, "task_id": "envfactory/377", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 15, "task_id": "envfactory/1359", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 15, "task_id": "envfactory/544", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 15, "task_id": "envfactory/3052", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 15, "task_id": "envfactory/2761", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 16, "task_id": "envfactory/2972", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 16, "task_id": "envfactory/2461", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 16, "task_id": "envfactory/995", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 16, "task_id": "envfactory/1480", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 16, "task_id": "envfactory/525", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 16, "task_id": "envfactory/1381", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 16, "task_id": "envfactory/654", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 16, "task_id": "envfactory/1609", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 16, "task_id": "envfactory/803", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 16, "task_id": "envfactory/769", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 16, "task_id": "envfactory/1066", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 16, "task_id": "envfactory/1781", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 17, "task_id": "envfactory/1708", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 17, "task_id": "envfactory/1982", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 17, "task_id": "envfactory/2512", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 17, "task_id": "envfactory/2710", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 17, "task_id": "envfactory/470", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 17, "task_id": "envfactory/834", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 17, "task_id": "envfactory/2559", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 17, "task_id": "envfactory/2665", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 17, "task_id": "envfactory/308", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 17, "task_id": "envfactory/2496", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 17, "task_id": "envfactory/2931", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 17, "task_id": "envfactory/764", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 17, "task_id": "envfactory/1232", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 18, "task_id": "envfactory/817", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 18, "task_id": "envfactory/1002", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 18, "task_id": "envfactory/22", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 18, "task_id": "envfactory/2739", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 18, "task_id": "envfactory/661", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 18, "task_id": "envfactory/2167", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 18, "task_id": "envfactory/1423", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 18, "task_id": "envfactory/1462", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 18, "task_id": "envfactory/1248", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 18, "task_id": "envfactory/1980", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 18, "task_id": "envfactory/2425", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 19, "task_id": "envfactory/184", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 19, "task_id": "envfactory/1213", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 19, "task_id": "envfactory/833", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 19, "task_id": "envfactory/1272", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 19, "task_id": "envfactory/1830", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 19, "task_id": "envfactory/2013", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 19, "task_id": "envfactory/1430", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 20, "task_id": "envfactory/742", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 20, "task_id": "envfactory/1747", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 20, "task_id": "envfactory/352", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 20, "task_id": "envfactory/1182", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 20, "task_id": "envfactory/2324", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 20, "task_id": "envfactory/2659", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 20, "task_id": "envfactory/21", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 20, "task_id": "envfactory/1274", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 20, "task_id": "envfactory/1161", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 20, "task_id": "envfactory/1407", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 20, "task_id": "envfactory/893", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 21, "task_id": "envfactory/1394", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 21, "task_id": "envfactory/1491", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 21, "task_id": "envfactory/1604", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 21, "task_id": "envfactory/1148", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 21, "task_id": "envfactory/318", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 21, "task_id": "envfactory/1149", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 21, "task_id": "envfactory/2562", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 21, "task_id": "envfactory/100", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 21, "task_id": "envfactory/310", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 21, "task_id": "toolcall/generated-1514419146", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 21, "task_id": "envfactory/2144", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 21, "task_id": "envfactory/2186", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 21, "task_id": "envfactory/758", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 22, "task_id": "envfactory/971", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 22, "task_id": "envfactory/1364", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 22, "task_id": "envfactory/1915", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 22, "task_id": "envfactory/2443", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 22, "task_id": "envfactory/880", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 22, "task_id": "envfactory/87", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 22, "task_id": "envfactory/208", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 22, "task_id": "envfactory/1358", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 22, "task_id": "envfactory/1730", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 23, "task_id": "envfactory/1549", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "retired": true}
+{"step": 23, "task_id": "envfactory/1619", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 23, "task_id": "envfactory/1054", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 23, "task_id": "envfactory/2540", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 23, "task_id": "envfactory/2634", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 24, "task_id": "envfactory/2871", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 24, "task_id": "envfactory/1804", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 24, "task_id": "envfactory/1616", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 24, "task_id": "envfactory/149", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 24, "task_id": "envfactory/2345", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 24, "task_id": "envfactory/64", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 25, "task_id": "envfactory/1674", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 25, "task_id": "envfactory/709", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 25, "task_id": "envfactory/807", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 25, "task_id": "envfactory/527", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 25, "task_id": "envfactory/3076", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 25, "task_id": "envfactory/2594", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 25, "task_id": "envfactory/1737", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 25, "task_id": "envfactory/2120", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 25, "task_id": "envfactory/678", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 26, "task_id": "envfactory/1107", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 26, "task_id": "envfactory/628", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 26, "task_id": "envfactory/388", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 26, "task_id": "envfactory/62", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 26, "task_id": "envfactory/1499", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 26, "task_id": "envfactory/1551", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 26, "task_id": "envfactory/2708", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 26, "task_id": "envfactory/2186", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 26, "task_id": "envfactory/876", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 26, "task_id": "envfactory/1084", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 26, "task_id": "envfactory/443", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 26, "task_id": "envfactory/2911", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 26, "task_id": "envfactory/638", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 27, "task_id": "envfactory/1983", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 27, "task_id": "envfactory/2701", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 27, "task_id": "envfactory/2108", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 27, "task_id": "envfactory/690", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 27, "task_id": "envfactory/501", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 27, "task_id": "envfactory/2936", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 27, "task_id": "envfactory/2009", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 27, "task_id": "envfactory/714", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 27, "task_id": "envfactory/1862", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 27, "task_id": "envfactory/2406", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 27, "task_id": "envfactory/1534", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 27, "task_id": "envfactory/2134", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 27, "task_id": "envfactory/658", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 28, "task_id": "toolcall/generated-0410902892", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 28, "task_id": "envfactory/3064", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 28, "task_id": "envfactory/1086", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 28, "task_id": "envfactory/388", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 28, "task_id": "envfactory/2747", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 28, "task_id": "envfactory/876", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 28, "task_id": "envfactory/425", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 29, "task_id": "envfactory/449", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 29, "task_id": "envfactory/1034", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 29, "task_id": "envfactory/348", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 29, "task_id": "envfactory/1527", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 29, "task_id": "envfactory/401", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 29, "task_id": "envfactory/2368", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 29, "task_id": "envfactory/702", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 29, "task_id": "envfactory/665", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 29, "task_id": "envfactory/2446", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 30, "task_id": "envfactory/1322", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 30, "task_id": "envfactory/2370", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 30, "task_id": "envfactory/1071", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 30, "task_id": "envfactory/210", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 31, "task_id": "envfactory/2213", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 31, "task_id": "envfactory/1510", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 31, "task_id": "envfactory/1599", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 31, "task_id": "envfactory/2761", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 31, "task_id": "envfactory/134", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 32, "task_id": "envfactory/1163", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 32, "task_id": "envfactory/1491", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 32, "task_id": "toolcall/generated-1972731803", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 32, "task_id": "envfactory/2751", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 32, "task_id": "envfactory/1882", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 32, "task_id": "envfactory/2158", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 32, "task_id": "envfactory/628", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 33, "task_id": "envfactory/2558", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 33, "task_id": "envfactory/114", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 33, "task_id": "envfactory/1538", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 33, "task_id": "envfactory/1399", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 33, "task_id": "envfactory/150", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 33, "task_id": "envfactory/1915", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 34, "task_id": "envfactory/455", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 34, "task_id": "envfactory/3040", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 34, "task_id": "envfactory/908", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 34, "task_id": "envfactory/2176", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 34, "task_id": "envfactory/2249", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 34, "task_id": "envfactory/1083", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 34, "task_id": "envfactory/1440", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 34, "task_id": "envfactory/1180", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 34, "task_id": "envfactory/836", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 35, "task_id": "envfactory/792", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 35, "task_id": "envfactory/1821", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 36, "task_id": "envfactory/701", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 36, "task_id": "envfactory/1106", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 36, "task_id": "envfactory/1559", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 36, "task_id": "envfactory/1380", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 36, "task_id": "envfactory/2331", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 36, "task_id": "envfactory/2852", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 36, "task_id": "envfactory/1120", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 37, "task_id": "envfactory/1101", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 37, "task_id": "envfactory/352", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 37, "task_id": "envfactory/944", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 37, "task_id": "envfactory/2518", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 37, "task_id": "envfactory/2004", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 37, "task_id": "envfactory/2441", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 37, "task_id": "envfactory/2092", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 38, "task_id": "envfactory/451", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 38, "task_id": "envfactory/2890", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 39, "task_id": "envfactory/910", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 39, "task_id": "envfactory/853", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 40, "task_id": "envfactory/2036", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 40, "task_id": "envfactory/515", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 40, "task_id": "envfactory/1249", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 41, "task_id": "envfactory/2326", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 41, "task_id": "envfactory/2158", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 41, "task_id": "envfactory/1280", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 41, "task_id": "envfactory/443", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 41, "task_id": "envfactory/1746", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 42, "task_id": "envfactory/2030", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 42, "task_id": "envfactory/774", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 42, "task_id": "envfactory/668", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 42, "task_id": "envfactory/702", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 43, "task_id": "envfactory/2252", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 44, "task_id": "envfactory/2025", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 44, "task_id": "envfactory/2275", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 44, "task_id": "envfactory/635", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 45, "task_id": "envfactory/1536", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 45, "task_id": "envfactory/2252", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 45, "task_id": "envfactory/915", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 45, "task_id": "envfactory/994", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 45, "task_id": "envfactory/2906", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 45, "task_id": "envfactory/1113", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 46, "task_id": "envfactory/372", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 46, "task_id": "envfactory/2597", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 46, "task_id": "envfactory/1168", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 46, "task_id": "envfactory/1717", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 46, "task_id": "toolcall/generated-0847144594", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 47, "task_id": "envfactory/2582", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 47, "task_id": "envfactory/2350", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 47, "task_id": "envfactory/3069", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 47, "task_id": "envfactory/2698", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 47, "task_id": "envfactory/2321", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 48, "task_id": "envfactory/2282", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 48, "task_id": "envfactory/1973", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 48, "task_id": "envfactory/1289", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 49, "task_id": "envfactory/189", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 49, "task_id": "envfactory/1113", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 49, "task_id": "envfactory/240", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 49, "task_id": "envfactory/1017", "mode": "rewind", "k0_mean": 0.8, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 49, "task_id": "envfactory/3081", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 49, "task_id": "envfactory/1232", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 50, "task_id": "envfactory/2110", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 51, "task_id": "envfactory/1858", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 51, "task_id": "envfactory/2919", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 51, "task_id": "envfactory/1149", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 51, "task_id": "envfactory/2428", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 52, "task_id": "envfactory/482", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 53, "task_id": "envfactory/2744", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 53, "task_id": "envfactory/2108", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 53, "task_id": "envfactory/2617", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 54, "task_id": "envfactory/2341", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 54, "task_id": "envfactory/1166", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 55, "task_id": "envfactory/2520", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 55, "task_id": "envfactory/2501", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 56, "task_id": "envfactory/3002", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 57, "task_id": "envfactory/2591", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 57, "task_id": "envfactory/1012", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 57, "task_id": "envfactory/1437", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 58, "task_id": "envfactory/1275", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "retired": true}
+{"step": 58, "task_id": "envfactory/2414", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 58, "task_id": "envfactory/1151", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 58, "task_id": "envfactory/2554", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 58, "task_id": "envfactory/445", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 59, "task_id": "envfactory/1734", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 60, "task_id": "envfactory/738", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 60, "task_id": "envfactory/1382", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 60, "task_id": "envfactory/2835", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 60, "task_id": "envfactory/1416", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 61, "task_id": "envfactory/1123", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 61, "task_id": "envfactory/288", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 61, "task_id": "envfactory/1968", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 61, "task_id": "envfactory/1028", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 62, "task_id": "envfactory/795", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 62, "task_id": "envfactory/2317", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 63, "task_id": "envfactory/187", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 63, "task_id": "envfactory/2682", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 63, "task_id": "envfactory/2693", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 64, "task_id": "toolcall/generated-0047472861", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 64, "task_id": "envfactory/1440", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 64, "task_id": "envfactory/1640", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 64, "task_id": "envfactory/911", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 65, "task_id": "envfactory/2218", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 65, "task_id": "envfactory/135", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 65, "task_id": "envfactory/533", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 65, "task_id": "envfactory/2025", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 66, "task_id": "envfactory/415", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 66, "task_id": "envfactory/637", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 66, "task_id": "envfactory/2246", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 66, "task_id": "envfactory/723", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 66, "task_id": "envfactory/1973", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 67, "task_id": "envfactory/2831", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 67, "task_id": "envfactory/2055", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 68, "task_id": "envfactory/1399", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 68, "task_id": "envfactory/2357", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 68, "task_id": "envfactory/2012", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 69, "task_id": "envfactory/554", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 69, "task_id": "envfactory/1169", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 70, "task_id": "envfactory/2012", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 70, "task_id": "envfactory/1403", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 70, "task_id": "envfactory/408", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 70, "task_id": "envfactory/2098", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 71, "task_id": "envfactory/450", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 71, "task_id": "envfactory/1077", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 71, "task_id": "envfactory/635", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 72, "task_id": "envfactory/145", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 72, "task_id": "envfactory/2506", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 73, "task_id": "envfactory/2767", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 73, "task_id": "envfactory/1425", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 74, "task_id": "envfactory/1473", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 74, "task_id": "envfactory/1230", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 76, "task_id": "envfactory/796", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 76, "task_id": "envfactory/2537", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 76, "task_id": "envfactory/32", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 77, "task_id": "envfactory/662", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 78, "task_id": "envfactory/163", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 78, "task_id": "envfactory/1825", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 78, "task_id": "envfactory/815", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 79, "task_id": "toolcall/generated-0400518258", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 79, "task_id": "envfactory/2767", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 80, "task_id": "envfactory/2121", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 80, "task_id": "envfactory/2576", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 81, "task_id": "envfactory/1807", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 81, "task_id": "envfactory/869", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 82, "task_id": "envfactory/354", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 82, "task_id": "envfactory/426", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 82, "task_id": "envfactory/2973", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 83, "task_id": "envfactory/1177", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 84, "task_id": "envfactory/1009", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 84, "task_id": "envfactory/245", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 85, "task_id": "envfactory/2009", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 86, "task_id": "envfactory/2473", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 86, "task_id": "envfactory/865", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 86, "task_id": "envfactory/755", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 86, "task_id": "envfactory/1831", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 87, "task_id": "envfactory/814", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 87, "task_id": "envfactory/376", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 88, "task_id": "envfactory/634", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 89, "task_id": "envfactory/190", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 89, "task_id": "envfactory/1030", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 90, "task_id": "envfactory/2600", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 90, "task_id": "envfactory/1809", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 90, "task_id": "envfactory/714", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 91, "task_id": "envfactory/930", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 92, "task_id": "envfactory/1063", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 92, "task_id": "envfactory/830", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 93, "task_id": "envfactory/2214", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 94, "task_id": "envfactory/2022", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 94, "task_id": "envfactory/735", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 94, "task_id": "envfactory/727", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 96, "task_id": "envfactory/2325", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 96, "task_id": "envfactory/1234", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 96, "task_id": "envfactory/2341", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 97, "task_id": "envfactory/2771", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 97, "task_id": "envfactory/965", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 98, "task_id": "envfactory/1803", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 99, "task_id": "envfactory/527", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 99, "task_id": "envfactory/2456", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 100, "task_id": "envfactory/2820", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 100, "task_id": "envfactory/1825", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 101, "task_id": "envfactory/1632", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 102, "task_id": "envfactory/32", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 102, "task_id": "envfactory/1602", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 103, "task_id": "envfactory/1234", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 103, "task_id": "envfactory/1266", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 104, "task_id": "envfactory/2669", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 104, "task_id": "envfactory/621", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 105, "task_id": "envfactory/3086", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 106, "task_id": "envfactory/1370", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 107, "task_id": "envfactory/2736", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 107, "task_id": "envfactory/1005", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 107, "task_id": "envfactory/2799", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 108, "task_id": "envfactory/3090", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 108, "task_id": "envfactory/3086", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 111, "task_id": "envfactory/311", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 111, "task_id": "toolcall/generated-0582972411", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 112, "task_id": "envfactory/2887", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 112, "task_id": "envfactory/358", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 113, "task_id": "envfactory/2397", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 114, "task_id": "envfactory/2864", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 114, "task_id": "envfactory/2246", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 115, "task_id": "toolcall/generated-1494510498", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 115, "task_id": "envfactory/481", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 116, "task_id": "envfactory/2530", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 116, "task_id": "envfactory/1805", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 118, "task_id": "envfactory/2235", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 119, "task_id": "envfactory/2682", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 122, "task_id": "envfactory/481", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 123, "task_id": "envfactory/2115", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 124, "task_id": "envfactory/2807", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 124, "task_id": "envfactory/823", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 124, "task_id": "envfactory/68", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 125, "task_id": "envfactory/659", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 125, "task_id": "envfactory/119", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 126, "task_id": "envfactory/1258", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 129, "task_id": "envfactory/882", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 129, "task_id": "envfactory/1285", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 130, "task_id": "envfactory/2182", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 131, "task_id": "envfactory/1510", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 131, "task_id": "envfactory/1557", "mode": "rewind", "k0_mean": 0.16666666666666666, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 131, "task_id": "envfactory/1162", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 132, "task_id": "envfactory/698", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 135, "task_id": "envfactory/985", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 135, "task_id": "envfactory/2584", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 135, "task_id": "toolcall/generated-1733739125", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 138, "task_id": "envfactory/1788", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 141, "task_id": "envfactory/246", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 142, "task_id": "envfactory/1916", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 143, "task_id": "envfactory/2179", "mode": "rewind", "k0_mean": 0.14285714285714285, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 143, "task_id": "envfactory/2152", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 144, "task_id": "envfactory/2032", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 145, "task_id": "envfactory/3051", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 145, "task_id": "envfactory/859", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 147, "task_id": "envfactory/2551", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 148, "task_id": "envfactory/1231", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 148, "task_id": "envfactory/741", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 148, "task_id": "envfactory/1923", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 148, "task_id": "envfactory/2987", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 149, "task_id": "envfactory/68", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 150, "task_id": "envfactory/866", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 151, "task_id": "envfactory/2182", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 151, "task_id": "envfactory/1384", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 153, "task_id": "envfactory/1981", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 154, "task_id": "envfactory/1263", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 154, "task_id": "toolcall/generated-0545288009", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 155, "task_id": "envfactory/903", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 156, "task_id": "envfactory/1606", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 156, "task_id": "envfactory/1382", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 160, "task_id": "envfactory/2630", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 161, "task_id": "envfactory/472", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 161, "task_id": "envfactory/1285", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 162, "task_id": "envfactory/2889", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 162, "task_id": "envfactory/685", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 164, "task_id": "envfactory/2604", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 166, "task_id": "envfactory/2580", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 167, "task_id": "envfactory/2606", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 168, "task_id": "envfactory/867", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 169, "task_id": "envfactory/1061", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 170, "task_id": "envfactory/1245", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 170, "task_id": "envfactory/1669", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 175, "task_id": "envfactory/1237", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 178, "task_id": "envfactory/2137", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 178, "task_id": "envfactory/1402", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 179, "task_id": "envfactory/958", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 179, "task_id": "envfactory/1798", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 180, "task_id": "envfactory/2977", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 181, "task_id": "envfactory/2983", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 182, "task_id": "toolcall/generated-0030659477", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 182, "task_id": "envfactory/1172", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 183, "task_id": "envfactory/1986", "mode": "rewind", "k0_mean": 0.16666666666666666, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 185, "task_id": "envfactory/2824", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 185, "task_id": "envfactory/2955", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 185, "task_id": "envfactory/2311", "mode": "rewind", "k0_mean": 0.5, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 187, "task_id": "envfactory/2585", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 187, "task_id": "envfactory/3042", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 188, "task_id": "envfactory/1801", "mode": "rewind", "k0_mean": 0.375, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 189, "task_id": "envfactory/3061", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 190, "task_id": "envfactory/2137", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 191, "task_id": "envfactory/1323", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 192, "task_id": "envfactory/2021", "mode": "rewind", "k0_mean": 0.75, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 192, "task_id": "toolcall/generated-0212251978", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 2, "retired": true}
+{"step": 193, "task_id": "envfactory/2125", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 194, "task_id": "envfactory/2393", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 195, "task_id": "envfactory/2372", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 195, "task_id": "envfactory/903", "mode": "rewind", "k0_mean": 0.125, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 197, "task_id": "envfactory/1742", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 198, "task_id": "envfactory/1328", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 199, "task_id": "envfactory/1138", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 199, "task_id": "envfactory/2057", "mode": "rewind", "k0_mean": 0.25, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 200, "task_id": "envfactory/1873", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 201, "task_id": "envfactory/1615", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 202, "task_id": "envfactory/1683", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 202, "task_id": "envfactory/3038", "mode": "rewind", "k0_mean": 0.875, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 203, "task_id": "envfactory/357", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 203, "task_id": "envfactory/2267", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 203, "task_id": "envfactory/3006", "mode": "rewind", "k0_mean": 0.625, "would_b1_admit": true, "verdict": "in_band", "retired": false}
+{"step": 206, "task_id": "envfactory/2785", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 206, "task_id": "envfactory/1004", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 209, "task_id": "envfactory/1105", "mode": "rewind", "k0_mean": 1.0, "would_b1_admit": false, "verdict": "too_easy", "retired": true}
+{"step": 209, "task_id": "envfactory/2585", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
+{"step": 209, "task_id": "envfactory/749", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "searching_k", "retired": false}
+{"step": 210, "task_id": "envfactory/3042", "mode": "rewind", "k0_mean": 0.0, "would_b1_admit": false, "verdict": "unrecoverable", "search_groups": 1, "retired": true}
